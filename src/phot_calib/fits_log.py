@@ -189,6 +189,10 @@ def fits_log(dir_data: Path, verbose=False):
     t["object"] = t["object"].astype("U20")
     t["filter"] = t["filter"].astype("U10")
 
+    t["ra"].format = ".5f"
+    t["dec"].format = ".5f"
+    t["airmass"].format = ".3f"
+
     # sort chronologicaly
     t.sort("jd_obs")
 
