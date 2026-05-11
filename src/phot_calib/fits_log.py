@@ -195,7 +195,7 @@ def fits_log(dir_data: Path, verbose=False):
         tall["object"] = tall["object"].astype("U20")
         tall["filter"] = tall["filter"].astype("U10")
         tall = vstack([tall, t])
-        tall = unique(tall, keys=("filename", "jd_obs"))
+        tall = unique(tall, keys=("filename", "jd_obs"), keep="last")
         tall.sort("jd_obs")
         tall.write(logfile_all, format="ascii.rst", overwrite=True, comment=False)
     else:

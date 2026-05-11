@@ -128,8 +128,11 @@ if __name__ == "__main__":
     #
     # --- SCRIPT CODE ---------------------------------------------------------
     #
-    if ("*" in filenames[0]) or "?" in filenames[0]:
-        filenames = sorted(Path().glob(filenames[0]))
+    if ("*" in filenames[0]) or ("?" in filenames[0]):
+        from glob import glob
+
+        # filenames = sorted(Path().glob(filenames[0]))
+        filenames = sorted(glob(filenames[0]))
     if len(filenames) == 0:
         print("No file found with the given pattern")
         exit(1)
