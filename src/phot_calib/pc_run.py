@@ -1,6 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 
-"""ELOY_CALIBRATION - Perform image calibration using Eloy
+"""PC_RUN - Calibration of astronomical images pipeline
+            Rely on eloy (https://github.com/lgrcia/eloy) for the calibration.
 
 creation : FEB 2026
 """
@@ -16,10 +17,13 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from tqdm.auto import tqdm
+import numpy as np
 
 from astropy.io import fits, ascii
 from astropy.table import Table, unique
 from astropy.time import Time
+import warnings
+from astropy.wcs import FITSFixedWarning
 
 # eloy
 from eloy import calibration, viz
@@ -32,6 +36,10 @@ import io
 # pipeline-specific imports
 from fits_trim import fits_trim  # type: ignore
 from fits_log import fits_log  # type: ignore
+from fits_platesolve import fits_platesolve  # type: ignore
+
+# wanings suppresion
+warnings.simplefilter("ignore", FITSFixedWarning)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -123,7 +131,19 @@ def update_mcalibs(t, file, header, obsparam):
     else:
         filter = ""
     ccdtemp = header[obsparam["ccd_temp"]]
-    new_row = [str(file), date_obs, jd_obs, binning, typ, filter, ccdtemp]
+    naxis1 = header["NAXIS1"]
+    naxis2 = header["NAXIS2"]
+    new_row = [
+        str(file),
+        date_obs,
+        jd_obs,
+        binning,
+        typ,
+        filter,
+        ccdtemp,
+        naxis1,
+        naxis2,
+    ]
     if "readoutm" in obsparam.keys():
         readoutm = header[obsparam["readoutm"]]
         new_row.append(readoutm)
@@ -154,7 +174,10 @@ def get_mcalib(t, typ, binning, date_obs, filter=None, readoutm=None):
         # Find the closest calibration file in time
         t_sel["time_diff"] = abs(t_sel["jd_obs"] - Time(date_obs, format="isot").jd)
         t_sel.sort("time_diff")
-        return t_sel["filename"][0]
+        if len(t_sel) == 0:
+            return None
+        else:
+            return t_sel["filename"][0]
 
 
 def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display=False):
@@ -189,8 +212,20 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
             "type",
             "filter",
             "ccd_temp",
+            "naxis1",
+            "naxis2",
         ]
-        dtypes = ["U200", "U30", "float64", "int64", "U10", "U10", "float64"]
+        dtypes = [
+            "U200",
+            "U30",
+            "float64",
+            "int64",
+            "U10",
+            "U10",
+            "float64",
+            "int64",
+            "int64",
+        ]
         if "readoutm" in obsparam.keys():
             col_names.append("readoutm")
             dtypes.append("U10")
@@ -206,27 +241,34 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
         mbias = calibration.master_bias(files=bias)
         header = fits.getheader(bias[0])
         header = edit_header(header, n=len(bias))
-        mbias_file = dir_datacalib / "mbias.fits"
+        mbias_file = dir_datacalib / f"mbias_B{binning}.fits"
+        mbias = mbias.astype(np.float32)  # convert to float32
         fits.writeto(mbias_file, mbias, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mbias_file, header, obsparam)
         new_bias = True
     elif len(tmcalib[tmcalib["type"] == "BIAS"]) > 0:
         mbias_file = get_mcalib(tmcalib, "BIAS", binning, date_obs, readoutm=readoutm)
-        mbias = fits.getdata(mbias_file)
+        if mbias_file is not None:
+            mbias = fits.getdata(mbias_file)
 
     # dark
     new_dark = False
-    if len(darks) >= nmin:
-        mdark = calibration.master_dark(files=darks, bias=mbias)
+    if (len(darks) >= nmin) and (mbias_file is not None):
+        try:
+            mdark = calibration.master_dark(files=darks, bias=mbias)
+        except UnboundLocalError:
+            print("Error: master bias not found. Cannot build master dark.")
         header = fits.getheader(darks[0])
         header = edit_header(header, n=len(bias), mbias_file=mbias_file)
-        mdark_file = dir_datacalib / "mdark.fits"
+        mdark_file = dir_datacalib / f"mdark_B{binning}.fits"
+        mdark = mdark.astype(np.float32)  # convert to float32
         fits.writeto(mdark_file, mdark, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mdark_file, header, obsparam)
         new_dark = True
     elif len(tmcalib[tmcalib["type"] == "DARK"]) > 0:
         mdark_file = get_mcalib(tmcalib, "DARK", binning, date_obs, readoutm=readoutm)
-        mdark = fits.getdata(mdark_file)
+        if mdark_file is not None:
+            mdark = fits.getdata(mdark_file)
 
     # flat
     tflats = traw[traw["type"] == "FLAT"]
@@ -234,15 +276,22 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     for filter in set(tflats["filter"]):
         flats = tflats[tflats["filter"] == filter]["filename"]
         if len(flats) >= nmin:
-            mflat = calibration.master_flat(files=flats, bias=mbias, dark=mdark)
+            try:
+                mflat = calibration.master_flat(files=flats, bias=mbias, dark=mdark)
+            except UnboundLocalError:
+                print(
+                    "Error: master bias and/or dark not found. Cannot build master flat."
+                )
+                continue
             mflats_list.append(mflat)
             filter_list.append(filter)
             header = fits.getheader(flats[0])
             header = edit_header(
                 header, n=len(bias), mbias_file=mbias_file, mdark_file=mdark_file
             )
-            mflat_file = f"mflat_{header[obsparam['filter']]}.fits"
+            mflat_file = f"mflat_{header[obsparam['filter']]}_B{binning}.fits"
             mflat_file = dir_datacalib / mflat_file
+            mflat = mflat.astype(np.float32)  # convert to float32
             fits.writeto(mflat_file, mflat, header, overwrite=True)
             tmcalib = update_mcalibs(tmcalib, mflat_file, header, obsparam)
 
@@ -284,8 +333,9 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
     # get science files
     lights = t["filename"]
 
-    # get master calib frames
+    # get master calib log table
     tmcalib = ascii.read(logfile_mcalibs, format="rst")
+    # select only master frame without filter or with same filter as sciences frames
     tmcalib = tmcalib[(tmcalib["filter"].mask) | (tmcalib["filter"] == t["filter"][0])]
     if "readoutm" in t.colnames:
         readoutm = t["readoutm"][0]
@@ -318,8 +368,10 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
         header = edit_header(
             header, mbias_file=mbias_file, mdark_file=mdark_file, mflat_file=mflat_file
         )
-        calibname = f"{obsparam['observatory_abbrv']}_{header[obsparam['date_obs']][:-4].replace(':', '-')}_{header[obsparam['filter']]}.fits"
+        date4name = header[obsparam["date_obs"]].split(".")[0]
+        calibname = f"{obsparam['observatory_abbrv']}_{date4name}_{header[obsparam['filter']]}.fits"
         calibname = dir_datacalib / calibname
+        calib_data = calib_data.astype(np.float32)  # convert to float32
         fits.writeto(calibname, calib_data, header, overwrite=True)
 
 
@@ -393,7 +445,7 @@ def make_video(t, obsparam, date_obs, dir_datacalib):
     writer.close()
 
 
-def main(dir_dataraw, display=False):
+def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False):
     """
 
     Parameters
@@ -404,7 +456,7 @@ def main(dir_dataraw, display=False):
 
     """
     dir_datacalib = dir_dataraw.parent.parent / "datacalib" / dir_dataraw.name
-    dir_datacalib.mkdir(exist_ok=True)
+    dir_datacalib.mkdir(parents=True, exist_ok=True)
 
     # start logs
     logger = setup_logger(dir_dataraw)
@@ -483,16 +535,23 @@ def main(dir_dataraw, display=False):
             _ = calibration_sequence(tsci_bf, obsparam, logfile_mcalibs, dir_datacalib)
     _ = logger.info(f"Image calibration done in {dir_datacalib}")
 
-    # TODO : add WCS columns in logs table
     # plate-solving
-    # _ = logger.info("Plate-solving calibrated images...")
-    # fits_platesolve(tsci["filename"], nstars=15, verbose=True, display=False)
-    # _ = logger.info("Plate-solving done")
+    if plate_solve:
+        _ = logger.info("Plate-solving calibrated images...")
+        fits_platesolve(
+            tsci["filename"],
+            nstars=15,
+            safe_mode=safe_mode,
+            verbose=False,
+            display=False,
+        )
+        _ = logger.info("Plate-solving done")
 
     # make logs of the calibrated data
     _, logfile_sci, _, _ = fits_log(dir_datacalib)
     _ = logger.info(f"Calibrated data logged in {logfile_sci}")
-    # calib video
+
+    # make video of the calibrated images
     _ = logger.info("Making video of calibrated images")
     make_video(tsci, obsparam, date_obs, dir_datacalib)
     _ = logger.info("Video done")
@@ -503,7 +562,9 @@ def main(dir_dataraw, display=False):
 #
 if __name__ == "__main__":
     # command line arguments
-    parser = argparse.ArgumentParser(description="TODO")
+    parser = argparse.ArgumentParser(
+        description="Calibration of astronomical images pipeline"
+    )
 
     parser.add_argument(
         "listraw", help="File containing list of dates with raw data", type=str
@@ -514,11 +575,25 @@ if __name__ == "__main__":
         help="Display cablibration master frames",
         action="store_true",
     )
+    parser.add_argument(
+        "-ps",
+        "--plate_solve",
+        help="Enable plate-solving of calibrated images",
+        action="store_true",
+    )
+    parser.add_argument(
+        "-sm",
+        "--safe_mode",
+        help="Recompute the pixel scale, image center and update gaia catalog for each images during plate-solving (safer but slower)",
+        action="store_true",
+    )
 
     args = parser.parse_args()
 
     listraw = Path(args.listraw).resolve()
     display = args.display
+    plate_solve = args.plate_solve
+    safe_mode = args.safe_mode
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -533,4 +608,4 @@ if __name__ == "__main__":
             dir_dataraw_list.append(listraw.parent / line)
 
     for dir_dataraw in dir_dataraw_list:
-        main(dir_dataraw, display=display)
+        main(dir_dataraw, display=display, plate_solve=plate_solve, safe_mode=safe_mode)
