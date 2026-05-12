@@ -51,6 +51,96 @@ def suppress_output():
         yield
 
 
+def check_wcs_quality(wcs, sources_xy, gaia_coords, match_radius=3.0, verbose=True):
+    """
+    Check WCS quality by cross-matching detected sources with GAIA catalog.
+
+    Parameters
+    ----------
+    header      : FITS header containing WCS solution
+    sources_xy  : array of shape (N, 2) — pixel coordinates (x, y) of detected sources
+    gaia_coords : SkyCoord — GAIA catalog coordinates
+    match_radius: float — matching radius in arcseconds
+    verbose     : bool — print summary
+
+    Returns
+    -------
+    rms_ra      : RMS in RA direction (arcsec)
+    rms_dec     : RMS in Dec direction (arcsec)
+    rms_total   : total RMS (arcsec)
+    n_matches   : number of matched sources
+    """
+
+    # Convert detected source pixel coords to sky coords
+    sources_ra, sources_dec = wcs.all_pix2world(sources_xy[:, 0], sources_xy[:, 1], 0)
+    sources_coords = SkyCoord(ra=sources_ra * u.deg, dec=sources_dec * u.deg)
+    gaia_coords = SkyCoord(ra=gaia_coords[:, 0] * u.deg, dec=gaia_coords[:, 1] * u.deg)
+
+    # Cross-match sources with GAIA
+    idx, sep, _ = sources_coords.match_to_catalog_sky(gaia_coords)
+
+    # Keep only matches within match_radius
+    match_mask = sep < match_radius * u.arcsec
+    n_matches = match_mask.sum()
+
+    if n_matches == 0:
+        tqdm.write("No matches found — WCS may be completely wrong")
+        return None, None, None, 0
+
+    # Matched pairs
+    matched_sources = sources_coords[match_mask]
+    matched_gaia = gaia_coords[idx[match_mask]]
+
+    # Compute residuals in RA and Dec (arcsec)
+    delta_ra = (matched_sources.ra - matched_gaia.ra).to(u.arcsec).value
+    delta_dec = (matched_sources.dec - matched_gaia.dec).to(u.arcsec).value
+
+    # Correct RA residuals for cos(dec) projection
+    cos_dec = np.cos(matched_gaia.dec.to(u.rad).value)
+    delta_ra = delta_ra * cos_dec
+
+    # Compute RMS
+    rms_ra = np.sqrt(np.mean(delta_ra**2))
+    rms_dec = np.sqrt(np.mean(delta_dec**2))
+    rms_total = np.sqrt(np.mean(delta_ra**2 + delta_dec**2))
+
+    if verbose:
+        tqdm.write(f"Matched sources : {n_matches} / {len(sources_xy)}")
+        # tqdm.write(f"RMS RA          : {rms_ra:.3f} arcsec")
+        # tqdm.write(f"RMS Dec         : {rms_dec:.3f} arcsec")
+        tqdm.write(f"RMS total       : {rms_total:.3f} arcsec")
+        tqdm.write(
+            f"Max residual    : {np.sqrt(delta_ra**2 + delta_dec**2).max():.3f} arcsec"
+        )
+
+    return rms_ra, rms_dec, rms_total, n_matches
+
+
+def display_wcs(wcs, data, all_radecs, file):
+    radecs_xy = np.array(wcs.world_to_pixel_values(all_radecs))[0:300]
+    fig, ax = plt.subplots(figsize=(12, 12), subplot_kw={"projection": wcs})
+    ax.imshow(viz.z_scale(data), cmap="Greys_r", origin="lower")
+    # Plot catalog stars
+    viz.plot_marks(*radecs_xy.T, color="y")
+    # Add coordinate grid
+    ax.coords.grid(True, color="white", alpha=0.2, linestyle="--")
+    fig.suptitle(file)
+    ax.set_xlabel("RA")
+    ax.set_ylabel("Dec")
+    # Format tick labels
+    ra = ax.coords["ra"]
+    dec = ax.coords["dec"]
+    ra.set_format_unit("hourangle")
+    dec.set_format_unit("deg")
+    ra.set_major_formatter("hh:mm:ss")
+    dec.set_major_formatter("dd:mm:ss")
+    # Tick spacing
+    ra.set_ticks(spacing=1 * u.arcmin)
+    dec.set_ticks(spacing=1 * u.arcmin)
+    fig.tight_layout()
+    plt.show()
+
+
 def fits_platesolve(
     filenames, nstars=15, safe_mode=False, verbose=False, display=False
 ):
@@ -66,6 +156,8 @@ def fits_platesolve(
     if len(filenames) == 0:
         print("No files to plate-solve")
         return
+    elif verbose:
+        print(f"Starting plate-solving for {len(filenames)} images ...")
     file = filenames[len(filenames) // 2]
     with fits.open(file) as hdul:
         data = hdul[0].data
@@ -84,8 +176,10 @@ def fits_platesolve(
         else:
             center = SkyCoord(ra, dec, unit=("h", "deg"))
         if verbose:
-            print(f"Image center : {center.to_string('hmsdms')}")
-        all_radecs = gaia_radecs(center, 1.5 * fov)
+            print(f"Field center : {center.to_string('hmsdms')}")
+            print("Querying GAIA catalog ...")
+        with suppress_output():
+            all_radecs = gaia_radecs(center, 1.5 * fov)
         # we only keep stars 0.01 degree apart from each other
         all_radecs = sparsify(all_radecs, 0.01)
 
@@ -133,42 +227,36 @@ def fits_platesolve(
                 with suppress_output():
                     wcs = compute_wcs(coords, all_radecs[0:nstars], tolerance=10)
             except Exception as e:
-                if verbose:
-                    tqdm.write(f"Error occurred while plate-solving {file}: {e}")
+                tqdm.write(f"Error occurred while plate-solving {file}: {e}")
                 continue
             if wcs is None:
-                if verbose:
-                    tqdm.write(f"Plate-solving failed for {file}")
+                tqdm.write(f"Plate-solving failed for {file}")
                 continue
+
+            # Check WCS
+            _, _, rms_total, n_matches = check_wcs_quality(
+                wcs, coords, all_radecs[0:nstars], match_radius=3.0, verbose=verbose
+            )
+            match_fraction = n_matches / len(coords)
+            if match_fraction < 0.3:
+                print(
+                    f"Warning: less than 30% of sources matched ({n_matches} / {len(coords)}) — WCS may be unreliable"
+                )
+                display_wcs(wcs, data, all_radecs, file)
+                exit(1)
+            if rms_total > 2:
+                print(
+                    f"WCS solution has high RMS ({rms_total:.2f} arcsec) — likely incorrect"
+                )
+                display_wcs(wcs, data, all_radecs, file)
+                exit(1)
 
             # save as FITS
             hdul[0].header.update(wcs.to_header())
             hdul.flush()  # write changes to disk
 
             if display:
-                # TODO : display the plate-solved image
-                radecs_xy = np.array(wcs.world_to_pixel_values(all_radecs))[0:300]
-                fig, ax = plt.subplots(figsize=(12, 12), subplot_kw={"projection": wcs})
-                ax.imshow(viz.z_scale(data), cmap="Greys_r", origin="lower")
-                # Plot catalog stars
-                viz.plot_marks(*radecs_xy.T, color="y")
-                # Add coordinate grid
-                ax.coords.grid(True, color="white", alpha=0.2, linestyle="--")
-                fig.suptitle(file)
-                ax.set_xlabel("RA")
-                ax.set_ylabel("Dec")
-                # Format tick labels
-                ra = ax.coords["ra"]
-                dec = ax.coords["dec"]
-                ra.set_format_unit("hourangle")
-                dec.set_format_unit("deg")
-                ra.set_major_formatter("hh:mm:ss")
-                dec.set_major_formatter("dd:mm:ss")
-                # Tick spacing
-                ra.set_ticks(spacing=1 * u.arcmin)
-                dec.set_ticks(spacing=1 * u.arcmin)
-                fig.tight_layout()
-                plt.show()
+                display_wcs(wcs, data, all_radecs, file)
 
             if verbose:
                 tqdm.write("Plate-solving done")
