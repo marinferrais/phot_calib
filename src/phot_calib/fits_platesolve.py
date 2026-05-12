@@ -252,7 +252,7 @@ def fits_platesolve(
                     continue
                 else:
                     exit(1)
-            if rms_total > 0.02:
+            if rms_total > 2.0:
                 print(
                     f"WCS solution has high RMS ({rms_total:.2f} arcsec) — likely incorrect"
                 )
