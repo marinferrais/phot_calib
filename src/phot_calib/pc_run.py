@@ -359,6 +359,7 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
     mdark = fits.getdata(mdark_file)
     mflat = fits.getdata(mflat_file)
 
+    files_calib = []
     for file in tqdm(lights):
         data = fits.getdata(file)
         header = fits.getheader(file)
@@ -373,6 +374,9 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
         calibname = dir_datacalib / calibname
         calib_data = calib_data.astype(np.float32)  # convert to float32
         fits.writeto(calibname, calib_data, header, overwrite=True)
+        files_calib.append(calibname)
+
+    return files_calib
 
 
 def write_plot(writer):
@@ -527,24 +531,29 @@ def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False, nstars=
 
     # calibration
     tsci = traw[traw["type"] == "LIGHT"]
+    files_calib_list = []
     for binning in set(tsci["bin"]):
         tsci_b = tsci[tsci["bin"] == binning]
         for filter in set(tsci_b["filter"]):
             tsci_bf = tsci_b[tsci_b["filter"] == filter]
             logger.info(f"Building calibrated images {filter} - B{binning} ...")
-            _ = calibration_sequence(tsci_bf, obsparam, logfile_mcalibs, dir_datacalib)
+            files_calib = calibration_sequence(
+                tsci_bf, obsparam, logfile_mcalibs, dir_datacalib
+            )
+            files_calib_list.append(files_calib)
     _ = logger.info(f"Image calibration done in {dir_datacalib}")
 
     # plate-solving
     if plate_solve:
         _ = logger.info("Plate-solving calibrated images...")
-        fits_platesolve(
-            tsci["filename"],
-            nstars=nstars,
-            safe_mode=safe_mode,
-            verbose=False,
-            display=False,
-        )
+        for files in files_calib_list:
+            fits_platesolve(
+                files,
+                nstars=nstars,
+                safe_mode=safe_mode,
+                verbose=False,
+                display=False,
+            )
         _ = logger.info("Plate-solving done")
 
     # make logs of the calibrated data
