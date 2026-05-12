@@ -243,13 +243,29 @@ def fits_platesolve(
                     f"Warning: less than 30% of sources matched ({n_matches} / {len(coords)}) — WCS may be unreliable"
                 )
                 display_wcs(wcs, data, all_radecs, file)
-                exit(1)
-            if rms_total > 2:
+                skip = input("Skip this image and continue? ").lower() in (
+                    "y",
+                    "yes",
+                    "true",
+                )
+                if skip:
+                    continue
+                else:
+                    exit(1)
+            if rms_total > 0.02:
                 print(
                     f"WCS solution has high RMS ({rms_total:.2f} arcsec) — likely incorrect"
                 )
                 display_wcs(wcs, data, all_radecs, file)
-                exit(1)
+                skip = input("Skip this image and continue? ").lower() in (
+                    "y",
+                    "yes",
+                    "true",
+                )
+                if skip:
+                    continue
+                else:
+                    exit(1)
 
             # save as FITS
             hdul[0].header.update(wcs.to_header())
