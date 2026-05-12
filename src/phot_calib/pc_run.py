@@ -445,7 +445,7 @@ def make_video(t, obsparam, date_obs, dir_datacalib):
     writer.close()
 
 
-def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False):
+def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False, nstars=15):
     """
 
     Parameters
@@ -540,7 +540,7 @@ def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False):
         _ = logger.info("Plate-solving calibrated images...")
         fits_platesolve(
             tsci["filename"],
-            nstars=15,
+            nstars=nstars,
             safe_mode=safe_mode,
             verbose=False,
             display=False,
@@ -587,6 +587,9 @@ if __name__ == "__main__":
         help="Recompute the pixel scale, image center and update gaia catalog for each images during plate-solving (safer but slower)",
         action="store_true",
     )
+    parser.add_argument(
+        "-n", "--nstars", help="Number of catalog stars to use", type=int, default=15
+    )
 
     args = parser.parse_args()
 
@@ -594,6 +597,7 @@ if __name__ == "__main__":
     display = args.display
     plate_solve = args.plate_solve
     safe_mode = args.safe_mode
+    nstars = args.nstars
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -608,4 +612,10 @@ if __name__ == "__main__":
             dir_dataraw_list.append(listraw.parent / line)
 
     for dir_dataraw in dir_dataraw_list:
-        main(dir_dataraw, display=display, plate_solve=plate_solve, safe_mode=safe_mode)
+        main(
+            dir_dataraw,
+            display=display,
+            plate_solve=plate_solve,
+            safe_mode=safe_mode,
+            nstars=nstars,
+        )
