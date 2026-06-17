@@ -294,7 +294,10 @@ def fits_platesolve(
 #
 if __name__ == "__main__":
     # command line arguments
-    parser = argparse.ArgumentParser(description="Trim fits images")
+    parser = argparse.ArgumentParser(
+        description="Plate-solve fits images",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
 
     parser.add_argument("filenames", help="list of fits files", nargs="+")
     parser.add_argument(
