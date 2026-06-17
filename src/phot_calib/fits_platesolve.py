@@ -163,7 +163,7 @@ def fits_platesolve(
         data = hdul[0].data
         header = hdul[0].header
         # get telescope specific params dict
-        obsparam = telescope_parameters[f"{header["TELESCOP"]} {header["INSTRUME"]}"]
+        obsparam = telescope_parameters[f"{header['TELESCOP']} {header['INSTRUME']}"]
         # get pixel scale in degree
         pixel_scale = header[obsparam["binning"][0]] * obsparam["px_scale"] / 3600
         # size of the field-of-view
