@@ -194,7 +194,7 @@ def fits_platesolve(
             if safe_mode:
                 # get telescope specific params dict
                 obsparam = telescope_parameters[
-                    f"{header["TELESCOP"]} {header["INSTRUME"]}"
+                    f"{header['TELESCOP']} {header['INSTRUME']}"
                 ]
                 # get pixel scale in degree
                 pixel_scale = (
