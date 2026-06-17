@@ -34,9 +34,9 @@ import imageio.v2 as imageio
 import io
 
 # pipeline-specific imports
-from fits_trim import fits_trim  # type: ignore
-from fits_log import fits_log  # type: ignore
-from fits_platesolve import fits_platesolve  # type: ignore
+from phot_calib.fits_trim import fits_trim
+from phot_calib.fits_log import fits_log
+from phot_calib.fits_platesolve import fits_platesolve
 
 # wanings suppresion
 warnings.simplefilter("ignore", FITSFixedWarning)
@@ -569,7 +569,7 @@ def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False, nstars=
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-if __name__ == "__main__":
+def cli():
     # command line arguments
     parser = argparse.ArgumentParser(
         description="Calibration of astronomical images pipeline"
@@ -628,3 +628,7 @@ if __name__ == "__main__":
             safe_mode=safe_mode,
             nstars=nstars,
         )
+
+
+if __name__ == "__main__":
+    cli()

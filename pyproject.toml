@@ -10,7 +10,7 @@ dependencies = [
     "tqdm>=4.67.3",
 ]
 [project.scripts]
-pc_run = "phot_calib.pc_run"
+pc_run = "phot_calib.pc_run:cli"
 [tool.uv]
 package = true
 [tool.setuptools.packages.find]

@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # Image vizualization
-from image_scaling import z_scale  # type: ignore
+from phot_calib.image_scaling import z_scale
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
