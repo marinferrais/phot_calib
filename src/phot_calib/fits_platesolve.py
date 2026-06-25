@@ -21,6 +21,7 @@ creation : MAR 2026
 #
 
 import argparse
+import logging
 from pathlib import Path
 from tqdm.auto import tqdm
 
@@ -47,6 +48,10 @@ import sys
 
 sys.path.append(str(Path(__file__).parents[2] / "setup"))
 from telescopes import telescope_parameters  # type: ignore
+
+# module logger; captured by the "phot_calib" package logger when run from the
+# pipeline, and falls back to the root last-resort handler when run standalone.
+logger = logging.getLogger(__name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -95,7 +100,7 @@ def check_wcs_quality(wcs, sources_xy, gaia_coords, match_radius=3.0, verbose=Tr
     n_matches = match_mask.sum()
 
     if n_matches == 0:
-        tqdm.write("No matches found — WCS may be completely wrong")
+        logger.warning("No matches found — WCS may be completely wrong")
         return None, None, None, 0
 
     # Matched pairs
@@ -153,7 +158,12 @@ def display_wcs(wcs, data, all_radecs, file):
 
 
 def fits_platesolve(
-    filenames, nstars=15, safe_mode=False, verbose=False, display=False
+    filenames,
+    nstars=15,
+    safe_mode=False,
+    verbose=False,
+    display=False,
+    interactive=False,
 ):
     """
 
@@ -238,10 +248,10 @@ def fits_platesolve(
                 with suppress_output():
                     wcs = compute_wcs(coords, all_radecs[0:nstars], tolerance=10)
             except Exception as e:
-                tqdm.write(f"Error occurred while plate-solving {file}: {e}")
+                logger.error(f"Error occurred while plate-solving {file}: {e}")
                 continue
             if wcs is None:
-                tqdm.write(f"Plate-solving failed for {file}")
+                logger.warning(f"Plate-solving failed for {file}")
                 continue
 
             # Check WCS
@@ -249,34 +259,27 @@ def fits_platesolve(
                 wcs, coords, all_radecs[0:nstars], match_radius=3.0, verbose=verbose
             )
             match_fraction = n_matches / len(coords)
+            bad_wcs_reason = None
             if match_fraction < 0.3:
-                print(
-                    f"Warning: less than 30% of sources matched ({n_matches} / {len(coords)}) — WCS may be unreliable"
+                bad_wcs_reason = (
+                    f"only {n_matches}/{len(coords)} sources matched (< 30%)"
                 )
-                display_wcs(wcs, data, all_radecs, file)
-                skip = input("Skip this image and continue? ").lower() in (
-                    "y",
-                    "yes",
-                    "true",
-                )
-                if skip:
-                    continue
-                else:
-                    exit(1)
-            if rms_total > 2.0:
-                print(
-                    f"WCS solution has high RMS ({rms_total:.2f} arcsec) — likely incorrect"
-                )
-                display_wcs(wcs, data, all_radecs, file)
-                skip = input("Skip this image and continue? ").lower() in (
-                    "y",
-                    "yes",
-                    "true",
-                )
-                if skip:
-                    continue
-                else:
-                    exit(1)
+            elif rms_total > 2.0:
+                bad_wcs_reason = f"high RMS ({rms_total:.2f} arcsec)"
+
+            if bad_wcs_reason is not None:
+                logger.warning(f"Unreliable WCS for {file}: {bad_wcs_reason}")
+                if interactive:
+                    # opt-in: let a human inspect and decide
+                    display_wcs(wcs, data, all_radecs, file)
+                    answer = (
+                        input("Skip this image and continue? [Y/n] ").strip().lower()
+                    )
+                    if answer in ("n", "no", "false"):
+                        raise RuntimeError(f"Plate-solving aborted by user at {file}")
+                # unattended (or user chose to skip): drop the frame, leave WCS unwritten
+                logger.warning(f"Skipping {file} — WCS not written")
+                continue
 
             # save as FITS
             hdul[0].header.update(wcs.to_header())
@@ -313,6 +316,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "-d", "--display", help="Display plate-solved image", action="store_true"
     )
+    parser.add_argument(
+        "-i",
+        "--interactive",
+        help="Prompt to inspect/skip frames with an unreliable WCS "
+        "(default: skip them automatically)",
+        action="store_true",
+    )
 
     args = parser.parse_args()
 
@@ -321,6 +331,7 @@ if __name__ == "__main__":
     safe_mode = args.safe_mode
     verbose = args.verbose
     display = args.display
+    interactive = args.interactive
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -334,5 +345,10 @@ if __name__ == "__main__":
         print("No file found with the given pattern")
         exit(1)
     fits_platesolve(
-        filenames, nstars=nstars, safe_mode=safe_mode, verbose=verbose, display=display
+        filenames,
+        nstars=nstars,
+        safe_mode=safe_mode,
+        verbose=verbose,
+        display=display,
+        interactive=interactive,
     )

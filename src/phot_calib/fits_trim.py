@@ -11,6 +11,7 @@ creation : FEB 2026
 
 # Command line arguments parser
 import argparse
+import logging
 
 # Filesytem paths
 from pathlib import Path
@@ -25,6 +26,9 @@ import numpy as np
 
 # Image vizualization
 from phot_calib.image_scaling import z_scale
+
+# module logger; captured by the "phot_calib" package logger from the pipeline.
+logger = logging.getLogger(__name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------

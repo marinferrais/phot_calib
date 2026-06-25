@@ -11,6 +11,7 @@ creation : Feb 2026
 
 # Command line arguments parser
 import argparse
+import logging
 
 # Filesytem paths
 from pathlib import Path
@@ -29,6 +30,9 @@ import sys
 
 sys.path.append(str(Path(__file__).parents[2] / "setup"))
 from telescopes import telescope_parameters  # type: ignore
+
+# module logger; captured by the "phot_calib" package logger from the pipeline.
+logger = logging.getLogger(__name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -240,4 +244,4 @@ if __name__ == "__main__":
     # --- SCRIPT CODE ---------------------------------------------------------
     #
 
-    t, logfile, obsparam = fits_log(dir_data, verbose=verbose)
+    t, logfile, obsparam, date = fits_log(dir_data, verbose=verbose)

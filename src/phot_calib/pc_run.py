@@ -41,23 +41,42 @@ from phot_calib.fits_platesolve import fits_platesolve
 # wanings suppresion
 warnings.simplefilter("ignore", FITSFixedWarning)
 
+# module logger; handlers are attached to the "phot_calib" package logger by
+# setup_logger(), so messages from all phot_calib.* modules are captured.
+logger = logging.getLogger(__name__)
+
 #
 # --- FUNCTIONS ---------------------------------------------------------------
 #
 
 
-def setup_logger(log_dir: Path, name: str = "pipeline"):
-    """
-    Create a logger that logs to both console and a timestamped file.
-    """
-    logger = logging.getLogger(name)
-    logger.setLevel(logging.INFO)
+class TqdmLoggingHandler(logging.Handler):
+    """Logging handler that routes records through ``tqdm.write`` so console
+    output does not clash with active tqdm progress bars."""
 
-    # Remove all existing handlers
-    if logger.hasHandlers():
-        for h in logger.handlers[:]:
-            logger.removeHandler(h)
-            h.close()
+    def emit(self, record):
+        try:
+            tqdm.write(self.format(record))
+            self.flush()
+        except Exception:
+            self.handleError(record)
+
+
+def setup_logger(log_dir: Path, name: str = "phot_calib"):
+    """
+    Configure the package logger to log to both console and a timestamped file.
+
+    Handlers are attached to the ``phot_calib`` package logger so that messages
+    emitted by any submodule (fits_log, fits_trim, fits_platesolve, ...) through
+    ``logging.getLogger(__name__)`` propagate up and land in the same log file.
+    """
+    pkg_logger = logging.getLogger(name)
+    pkg_logger.setLevel(logging.INFO)
+
+    # Remove existing handlers (avoid duplicates across nights / repeated calls)
+    for h in pkg_logger.handlers[:]:
+        pkg_logger.removeHandler(h)
+        h.close()
 
     # Create log directory if needed
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -66,9 +85,9 @@ def setup_logger(log_dir: Path, name: str = "pipeline"):
     timestamp = datetime.now().isoformat().replace(":", "-")
     logfile = log_dir / f"{timestamp}.log"
 
-    # Handlers
+    # Handlers: file (plain) + console (tqdm-aware)
     file_handler = logging.FileHandler(logfile)
-    console_handler = logging.StreamHandler()
+    console_handler = TqdmLoggingHandler()
 
     file_handler.setLevel(logging.INFO)
     console_handler.setLevel(logging.INFO)
@@ -79,12 +98,12 @@ def setup_logger(log_dir: Path, name: str = "pipeline"):
     console_handler.setFormatter(formatter)
 
     # Attach handlers
-    logger.addHandler(file_handler)
-    logger.addHandler(console_handler)
+    pkg_logger.addHandler(file_handler)
+    pkg_logger.addHandler(console_handler)
 
-    logger.info(f"Logging started -> {logfile}")
+    pkg_logger.info(f"Logging started -> {logfile}")
 
-    return logger
+    return pkg_logger
 
 
 def edit_header(header, n=None, mbias_file=None, mdark_file=None, mflat_file=None):
@@ -174,10 +193,7 @@ def get_mcalib(t, typ, binning, date_obs, filter=None, readoutm=None):
         # Find the closest calibration file in time
         t_sel["time_diff"] = abs(t_sel["jd_obs"] - Time(date_obs, format="isot").jd)
         t_sel.sort("time_diff")
-        if len(t_sel) == 0:
-            return None
-        else:
-            return t_sel["filename"][0]
+        return t_sel["filename"][0]
 
 
 def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display=False):
@@ -192,6 +208,9 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     -------
 
     """
+    mbias = mdark = mflat = None
+    mbias_file = mdark_file = None
+
     binning = traw["bin"][0]
     date_obs = traw["date_obs"][0].split("T")[0]
     if "readoutm" in traw.colnames:
@@ -254,12 +273,10 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     # dark
     new_dark = False
     if (len(darks) >= nmin) and (mbias_file is not None):
-        try:
-            mdark = calibration.master_dark(files=darks, bias=mbias)
-        except UnboundLocalError:
-            print("Error: master bias not found. Cannot build master dark.")
+        # mbias_file is not None guarantees mbias was loaded above
+        mdark = calibration.master_dark(files=darks, bias=mbias)
         header = fits.getheader(darks[0])
-        header = edit_header(header, n=len(bias), mbias_file=mbias_file)
+        header = edit_header(header, n=len(darks), mbias_file=mbias_file)
         mdark_file = dir_datacalib / f"mdark_B{binning}.fits"
         mdark = mdark.astype(np.float32)  # convert to float32
         fits.writeto(mdark_file, mdark, header, overwrite=True)
@@ -275,25 +292,26 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     mflats_list, filter_list = [], []
     for filter in set(tflats["filter"]):
         flats = tflats[tflats["filter"] == filter]["filename"]
-        if len(flats) >= nmin:
-            try:
-                mflat = calibration.master_flat(files=flats, bias=mbias, dark=mdark)
-            except UnboundLocalError:
-                print(
-                    "Error: master bias and/or dark not found. Cannot build master flat."
-                )
-                continue
-            mflats_list.append(mflat)
-            filter_list.append(filter)
-            header = fits.getheader(flats[0])
-            header = edit_header(
-                header, n=len(bias), mbias_file=mbias_file, mdark_file=mdark_file
+        if len(flats) < nmin:
+            continue
+        if mbias is None or mdark is None:
+            missing = "bias" if mbias is None else "dark"
+            logger.warning(
+                f"Cannot build master flat {filter} B{binning}: missing master {missing}"
             )
-            mflat_file = f"mflat_{header[obsparam['filter']]}_B{binning}.fits"
-            mflat_file = dir_datacalib / mflat_file
-            mflat = mflat.astype(np.float32)  # convert to float32
-            fits.writeto(mflat_file, mflat, header, overwrite=True)
-            tmcalib = update_mcalibs(tmcalib, mflat_file, header, obsparam)
+            continue
+        mflat = calibration.master_flat(files=flats, bias=mbias, dark=mdark)
+        mflats_list.append(mflat)
+        filter_list.append(filter)
+        header = fits.getheader(flats[0])
+        header = edit_header(
+            header, n=len(flats), mbias_file=mbias_file, mdark_file=mdark_file
+        )
+        mflat_file = f"mflat_{header[obsparam['filter']]}_B{binning}.fits"
+        mflat_file = dir_datacalib / mflat_file
+        mflat = mflat.astype(np.float32)  # convert to float32
+        fits.writeto(mflat_file, mflat, header, overwrite=True)
+        tmcalib = update_mcalibs(tmcalib, mflat_file, header, obsparam)
 
     # update master calibs log table
     tmcalib.write(logfile_mcalibs, format="ascii.rst", overwrite=True, comment=False)
@@ -330,6 +348,7 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
     -------
 
     """
+
     # get science files
     lights = t["filename"]
 
@@ -355,6 +374,23 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
         filter=t["filter"][0],
         readoutm=readoutm,
     )
+    # strict policy: skip this filter/binning group if any master is missing
+    missing = [
+        name
+        for name, mfile in (
+            ("bias", mbias_file),
+            ("dark", mdark_file),
+            ("flat", mflat_file),
+        )
+        if mfile is None
+    ]
+    if missing:
+        logger.warning(
+            f"Skipping calibration of {t['filter'][0]} B{t['bin'][0]}: "
+            f"no master {', '.join(missing)} found"
+        )
+        return []
+
     mbias = fits.getdata(mbias_file)
     mdark = fits.getdata(mdark_file)
     mflat = fits.getdata(mflat_file)
@@ -449,7 +485,14 @@ def make_video(t, obsparam, date_obs, dir_datacalib):
     writer.close()
 
 
-def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False, nstars=15):
+def main(
+    dir_dataraw,
+    display=False,
+    plate_solve=False,
+    safe_mode=False,
+    nstars=15,
+    interactive=False,
+):
     """
 
     Parameters
@@ -553,16 +596,17 @@ def main(dir_dataraw, display=False, plate_solve=False, safe_mode=False, nstars=
                 safe_mode=safe_mode,
                 verbose=False,
                 display=False,
+                interactive=interactive,
             )
         _ = logger.info("Plate-solving done")
 
     # make logs of the calibrated data
-    _, logfile_sci, _, _ = fits_log(dir_datacalib)
+    tcalib, logfile_sci, _, _ = fits_log(dir_datacalib)
     _ = logger.info(f"Calibrated data logged in {logfile_sci}")
 
     # make video of the calibrated images
     _ = logger.info("Making video of calibrated images")
-    make_video(tsci, obsparam, date_obs, dir_datacalib)
+    make_video(tcalib, obsparam, date_obs, dir_datacalib)
     _ = logger.info("Video done")
 
 
@@ -599,6 +643,13 @@ def cli():
     parser.add_argument(
         "-n", "--nstars", help="Number of catalog stars to use", type=int, default=15
     )
+    parser.add_argument(
+        "-i",
+        "--interactive",
+        help="Prompt to inspect/skip frames with an unreliable WCS during "
+        "plate-solving (default: skip them automatically)",
+        action="store_true",
+    )
 
     args = parser.parse_args()
 
@@ -607,6 +658,7 @@ def cli():
     plate_solve = args.plate_solve
     safe_mode = args.safe_mode
     nstars = args.nstars
+    interactive = args.interactive
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -627,6 +679,7 @@ def cli():
             plate_solve=plate_solve,
             safe_mode=safe_mode,
             nstars=nstars,
+            interactive=interactive,
         )
 
 

@@ -94,4 +94,6 @@ Options:
   -d, --display       Display cablibration master frames
   -ps, --plate_solve  Enable plate-solving of calibrated images
   -sm, --safe_mode    Recompute the pixel scale, image center and update gaia catalog for each images during plate-solving (safer but slower)
+  -n, --nstars        Number of catalog stars to use for plate-solving (default: 15)
+  -i, --interactive   Prompt to inspect/skip frames with an unreliable WCS during plate-solving (default: skip them automatically)
 ```
