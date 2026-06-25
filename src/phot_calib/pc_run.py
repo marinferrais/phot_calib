@@ -45,6 +45,10 @@ warnings.simplefilter("ignore", FITSFixedWarning)
 # setup_logger(), so messages from all phot_calib.* modules are captured.
 logger = logging.getLogger(__name__)
 
+# Warn when the nearest reusable master calibration frame is older than this
+# many days relative to the science frames being calibrated.
+MAX_MASTER_AGE_DAYS = 14
+
 #
 # --- FUNCTIONS ---------------------------------------------------------------
 #
@@ -172,7 +176,15 @@ def update_mcalibs(t, file, header, obsparam):
     return t
 
 
-def get_mcalib(t, typ, binning, date_obs, filter=None, readoutm=None):
+def get_mcalib(
+    t,
+    typ,
+    binning,
+    date_obs,
+    filter=None,
+    readoutm=None,
+    max_age_days=MAX_MASTER_AGE_DAYS,
+):
     """
 
     Parameters
@@ -189,11 +201,18 @@ def get_mcalib(t, typ, binning, date_obs, filter=None, readoutm=None):
         t_sel = t_sel[t_sel["readoutm"] == readoutm]
     if len(t_sel) == 0:
         return None
-    else:
-        # Find the closest calibration file in time
-        t_sel["time_diff"] = abs(t_sel["jd_obs"] - Time(date_obs, format="isot").jd)
-        t_sel.sort("time_diff")
-        return t_sel["filename"][0]
+    # Find the closest calibration file in time
+    t_sel["time_diff"] = abs(t_sel["jd_obs"] - Time(date_obs, format="isot").jd)
+    t_sel.sort("time_diff")
+    age = float(t_sel["time_diff"][0])
+    selected = t_sel["filename"][0]
+    if age > max_age_days:
+        label = f"B{binning}" + (f", {filter}" if filter else "")
+        logger.warning(
+            f"Nearest master {typ} ({label}) is {age:.0f} days from the "
+            f"science frames: {selected}"
+        )
+    return selected
 
 
 def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display=False):

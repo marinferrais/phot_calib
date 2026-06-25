@@ -5,9 +5,13 @@ description = "Calibration of astronomical images pipeline"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "astropy>=7.2.0",
     "eloy>=0.0.11b0",
     "imageio[ffmpeg]>=2.37.3",
+    "matplotlib>=3.10.8",
+    "numpy>=1.26.4",
     "tqdm>=4.67.3",
+    "twirl>=0.5.1",
 ]
 [project.scripts]
 pc_run = "phot_calib.pc_run:cli"
@@ -15,3 +19,11 @@ pc_run = "phot_calib.pc_run:cli"
 package = true
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
