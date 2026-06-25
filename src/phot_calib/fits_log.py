@@ -200,9 +200,11 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
 
     # numeric display formats only apply to numeric columns; some telescopes
     # (e.g. TRAPPIST) store RA/Dec as sexagesimal strings rather than degrees
-    for col, fmt in (("ra", ".5f"), ("dec", ".5f"), ("airmass", ".3f")):
+    for col, fmt in (("ra", ".5f"), ("dec", ".5f")):
         if np.issubdtype(t[col].dtype, np.number):
             t[col].format = fmt
+    t["airmass"].format = ".3f"
+    t["ccd_temp"].format = ".2f"
 
     # sort chronologicaly
     t.sort("jd_obs")
