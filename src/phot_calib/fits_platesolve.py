@@ -22,7 +22,6 @@ creation : MAR 2026
 
 import argparse
 import logging
-from pathlib import Path
 from tqdm.auto import tqdm
 
 # FITS manipulation
@@ -44,10 +43,10 @@ import contextlib
 import os
 
 # pipeline-specific imports
-import sys
-
-sys.path.append(str(Path(__file__).parents[2] / "setup"))
-from telescopes import telescope_parameters  # type: ignore
+try:
+    from phot_calib.telescopes import get_telescope_parameters
+except ImportError:  # standalone script: telescopes.py sits next to this file
+    from telescopes import get_telescope_parameters  # type: ignore
 
 # module logger; captured by the "phot_calib" package logger when run from the
 # pipeline, and falls back to the root last-resort handler when run standalone.
@@ -164,6 +163,7 @@ def fits_platesolve(
     verbose=False,
     display=False,
     interactive=False,
+    telescopes_path=None,
 ):
     """
 
@@ -179,6 +179,7 @@ def fits_platesolve(
         return
     elif verbose:
         print(f"Starting plate-solving for {len(filenames)} images ...")
+    telescope_parameters = get_telescope_parameters(telescopes_path)
     file = filenames[len(filenames) // 2]
     with fits.open(file) as hdul:
         data = hdul[0].data
@@ -323,6 +324,13 @@ if __name__ == "__main__":
         "(default: skip them automatically)",
         action="store_true",
     )
+    parser.add_argument(
+        "-t",
+        "--telescopes",
+        help="Path to a user telescope TOML config",
+        type=str,
+        default=None,
+    )
 
     args = parser.parse_args()
 
@@ -332,6 +340,7 @@ if __name__ == "__main__":
     verbose = args.verbose
     display = args.display
     interactive = args.interactive
+    telescopes_path = args.telescopes
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -351,4 +360,5 @@ if __name__ == "__main__":
         verbose=verbose,
         display=display,
         interactive=interactive,
+        telescopes_path=telescopes_path,
     )

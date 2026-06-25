@@ -26,10 +26,10 @@ from astropy.wcs import WCS
 import numpy as np
 
 # pipeline-specific imports
-import sys
-
-sys.path.append(str(Path(__file__).parents[2] / "setup"))
-from telescopes import telescope_parameters  # type: ignore
+try:
+    from phot_calib.telescopes import get_telescope_parameters
+except ImportError:  # standalone script: telescopes.py sits next to this file
+    from telescopes import get_telescope_parameters  # type: ignore
 
 # module logger; captured by the "phot_calib" package logger from the pipeline.
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def get_date(date_isot):
     return date_obs.split("T")[0]
 
 
-def fits_log(dir_data: Path, verbose=False):
+def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     """
     Create a log of the data containing the file names, obs date, binning,
     image type, exptime, filter, ra, dec, airmass, ccd temperature, image size,
@@ -60,12 +60,15 @@ def fits_log(dir_data: Path, verbose=False):
     ----------
     dir_data : {str, pathlib.PosixPath}, required
         Directory containing the FITS images.
+    telescopes_path : {str, pathlib.Path}, optional
+        Path to a user telescope TOML config (overrides env var / default).
 
     Returns
     -------
     t : Table
         Astropy Table with the data logs.
     """
+    telescope_parameters = get_telescope_parameters(telescopes_path)
 
     inst_trans = {
         "ASI Camera (2)": "ZWO ASI2600MM Pro",  # Fix for RO with MDL
@@ -234,14 +237,24 @@ if __name__ == "__main__":
 
     parser.add_argument("dir_data", help="Directory containing the images", type=str)
     parser.add_argument("-v", "--verbose", help="Verbose mode", action="store_true")
+    parser.add_argument(
+        "-t",
+        "--telescopes",
+        help="Path to a user telescope TOML config",
+        type=str,
+        default=None,
+    )
 
     args = parser.parse_args()
 
     dir_data = Path(args.dir_data)
     verbose = args.verbose
+    telescopes_path = args.telescopes
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
     #
 
-    t, logfile, obsparam, date = fits_log(dir_data, verbose=verbose)
+    t, logfile, obsparam, date = fits_log(
+        dir_data, verbose=verbose, telescopes_path=telescopes_path
+    )

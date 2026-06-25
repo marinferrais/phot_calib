@@ -492,6 +492,7 @@ def main(
     safe_mode=False,
     nstars=15,
     interactive=False,
+    telescopes_path=None,
 ):
     """
 
@@ -509,7 +510,9 @@ def main(
     logger = setup_logger(dir_dataraw)
 
     # make logs of the raw data and get the telescope specific params dict
-    traw, logfile_raw, obsparam, date_obs = fits_log(dir_dataraw)
+    traw, logfile_raw, obsparam, date_obs = fits_log(
+        dir_dataraw, telescopes_path=telescopes_path
+    )
     files = traw["filename"]  # list of file names
     _ = logger.info(f"Processing data in {dir_dataraw}")
     _ = logger.info(f"Raw data logged in {logfile_raw}")
@@ -597,11 +600,12 @@ def main(
                 verbose=False,
                 display=False,
                 interactive=interactive,
+                telescopes_path=telescopes_path,
             )
         _ = logger.info("Plate-solving done")
 
     # make logs of the calibrated data
-    tcalib, logfile_sci, _, _ = fits_log(dir_datacalib)
+    tcalib, logfile_sci, _, _ = fits_log(dir_datacalib, telescopes_path=telescopes_path)
     _ = logger.info(f"Calibrated data logged in {logfile_sci}")
 
     # make video of the calibrated images
@@ -650,6 +654,14 @@ def cli():
         "plate-solving (default: skip them automatically)",
         action="store_true",
     )
+    parser.add_argument(
+        "-t",
+        "--telescopes",
+        help="Path to a user telescope TOML config (overrides "
+        "$PHOT_CALIB_TELESCOPES and ~/.config/phot_calib/telescopes.toml)",
+        type=str,
+        default=None,
+    )
 
     args = parser.parse_args()
 
@@ -659,6 +671,7 @@ def cli():
     safe_mode = args.safe_mode
     nstars = args.nstars
     interactive = args.interactive
+    telescopes_path = args.telescopes
 
     #
     # --- SCRIPT CODE ---------------------------------------------------------
@@ -680,6 +693,7 @@ def cli():
             safe_mode=safe_mode,
             nstars=nstars,
             interactive=interactive,
+            telescopes_path=telescopes_path,
         )
 
 
