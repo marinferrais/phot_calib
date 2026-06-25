@@ -112,11 +112,13 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     for file in files:
         header = fits.getheader(file)
 
-        # check for unique telescope, instrument, date obs, and readout mode
+        # check for unique telescope, instrument, date obs, and readout mode.
+        # an empty TELESCOP (some calib/master frames have one) is treated as a
+        # wildcard, so the order in which files are scanned does not matter.
         date_i = get_date(header[obsparam["date_obs"]])
         iinstrument = header["INSTRUME"]
         iinstrument = inst_trans.get(iinstrument, iinstrument)
-        if (header["TELESCOP"] != telescope) & (header["TELESCOP"] != ""):
+        if telescope and header["TELESCOP"] and header["TELESCOP"] != telescope:
             raise ValueError(
                 f"Multiple telescope detected : {telescope}, {header['TELESCOP']} ..."
             )
@@ -196,9 +198,11 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     t["object"] = t["object"].astype("U20")
     t["filter"] = t["filter"].astype("U10")
 
-    t["ra"].format = ".5f"
-    t["dec"].format = ".5f"
-    t["airmass"].format = ".3f"
+    # numeric display formats only apply to numeric columns; some telescopes
+    # (e.g. TRAPPIST) store RA/Dec as sexagesimal strings rather than degrees
+    for col, fmt in (("ra", ".5f"), ("dec", ".5f"), ("airmass", ".3f")):
+        if np.issubdtype(t[col].dtype, np.number):
+            t[col].format = fmt
 
     # sort chronologicaly
     t.sort("jd_obs")
