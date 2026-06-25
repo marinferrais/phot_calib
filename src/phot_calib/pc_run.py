@@ -565,14 +565,18 @@ def main(
                 f"{filter.rjust(3)} B{binning}"
             )
 
-    # trim images
+    # trim images: raw data is left untouched; trimmed copies go to a sibling
+    # datatrim/<night> dir and the in-memory paths are updated to point there.
+    dir_datatrim = dir_dataraw.parent.parent / "datatrim" / dir_dataraw.name
     for binning in set(traw["bin"]):
-        if f"trimB{binning}" in obsparam.keys():
-            traw_b = traw[traw["bin"] == binning]
-            for file in traw_b["filename"]:
-                trim = obsparam[f"trimB{binning}"]
-                fits_trim(file, trim, overwrite=True)
-            _ = logger.info(f"Files B{binning} trimmed by: {trim}")
+        trim_key = f"trimB{binning}"
+        if trim_key not in obsparam.keys():
+            continue
+        trim = obsparam[trim_key]
+        for i in np.where(traw["bin"] == binning)[0]:
+            trimmed = fits_trim(traw["filename"][i], trim, outdir=dir_datatrim)
+            traw["filename"][i] = str(trimmed)
+        _ = logger.info(f"Files B{binning} trimmed by {trim} -> {dir_datatrim}")
 
     # get master calibs log file
     logfile_mcalibs = f"{obsparam['observatory_abbrv']}_mcalibs.log"

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 #
 
 
-def fits_trim(file, trim, overwrite=False, verbose=False, display=False):
+def fits_trim(file, trim, overwrite=False, verbose=False, display=False, outdir=None):
     """Trim fits images
 
     Parameters
@@ -44,10 +44,15 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False):
         Path to the fits file.
     trim : list, required
         List with for element containing the slicing indexes
+    outdir : {str, pathlib.Path}, optional
+        If given, write the trimmed image to ``outdir`` (keeping the same
+        basename) and leave the input file untouched. Takes precedence over
+        ``overwrite``.
 
     Returns
     -------
-
+    pathlib.Path
+        Path to the (trimmed) output file.
     """
     if len(trim) == 1:
         trim = [trim[0], -trim[0], trim[0], -trim[0]]
@@ -56,12 +61,14 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False):
     else:
         raise ValueError(f"Trim must have 1 or 4 values : {trim}")
     file = Path(file)
-    data = fits.getdata(file)
+    # memmap=False so the input file is not left locked (Windows) when the
+    # output overwrites it in place.
+    data = fits.getdata(file, memmap=False)
     header = fits.getheader(file)
     if "TRIM" in header.keys():
         if verbose:
             print(f"File already trimmed to {trim} : {file}")
-        return
+        return file
     header["TRIM"] = f"Trim is {trim}"
     if trim[1] == 0:
         trim[1] = data.shape[1] + 1
@@ -86,14 +93,21 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False):
             trim[(2 * i) + 1] = data.shape[i - 1] + trim[(2 * i) + 1] + 1
     trim_ds = f"[{trim[0] + 1}:{trim[1] - 1},{trim[2] + 1}:{trim[3] - 1}]"
     header["TRIMDS"] = f"Trim data section is {trim_ds}"
-    if not overwrite:
+    if outdir is not None:
         header["OLDNAME"] = str(file)
-        file = file.with_stem(file.stem + "_trim")
+        outdir = Path(outdir)
+        outdir.mkdir(parents=True, exist_ok=True)
+        out_file = outdir / file.name
+    elif overwrite:
+        out_file = file
+    else:
+        header["OLDNAME"] = str(file)
+        out_file = file.with_stem(file.stem + "_trim")
     if verbose:
-        print(f"> Writing trimmed file to : {file}")
+        print(f"> Writing trimmed file to : {out_file}")
     datat = datat.astype(np.float32)  # convert to float32
-    fits.writeto(file, datat, header, overwrite=True)
-    return
+    fits.writeto(out_file, datat, header, overwrite=True)
+    return out_file
 
 
 #

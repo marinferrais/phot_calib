@@ -103,6 +103,11 @@ myobservatory/
 ```
 The calibrated are in datacalib and where dataraw/MO_2026.log are logs of the raw data, datacalib/MO_2026.log the logs of the calibrated data, and datacalib/MO_mcalibs.log the logs of the master calibration frames.
 
+The raw data in `dataraw` is never modified. If the telescope defines an overscan
+trim, the overscan-trimmed copies are written to a sibling `datatrim/<night>`
+directory and the pipeline reads those; you can delete `datatrim` after a run to
+reclaim space.
+
 Options:
 ```text
   -d, --display       Display cablibration master frames
