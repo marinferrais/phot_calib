@@ -424,7 +424,8 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
         header = edit_header(
             header, mbias_file=mbias_file, mdark_file=mdark_file, mflat_file=mflat_file
         )
-        date4name = header[obsparam["date_obs"]].split(".")[0]
+        # drop sub-seconds and replace ":" so the name is valid on Windows
+        date4name = header[obsparam["date_obs"]].split(".")[0].replace(":", "-")
         calibname = f"{obsparam['observatory_abbrv']}_{date4name}_{header[obsparam['filter']]}.fits"
         calibname = dir_datacalib / calibname
         calib_data = calib_data.astype(np.float32)  # convert to float32
