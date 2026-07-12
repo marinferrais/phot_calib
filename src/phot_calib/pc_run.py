@@ -14,7 +14,8 @@ creation : FEB 2026
 import argparse
 
 import logging
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from tqdm.auto import tqdm
 import numpy as np
@@ -22,6 +23,8 @@ import numpy as np
 from astropy.io import fits, ascii
 from astropy.table import Table, unique
 from astropy.time import Time
+from astropy import units as u
+from astropy.wcs import WCS
 import warnings
 from astropy.wcs import FITSFixedWarning
 
@@ -37,13 +40,22 @@ import io
 from phot_calib.fits_trim import fits_trim
 from phot_calib.fits_log import fits_log
 from phot_calib.fits_platesolve import fits_platesolve
+from phot_calib.telescopes import normalize_imagetyp
 
-# wanings suppresion
-warnings.simplefilter("ignore", FITSFixedWarning)
+# target-name resolution lives in one module (phot_calib.naming); re-exported
+# here so existing callers/tests can keep using pc_run.target_dirname etc.
+from phot_calib.naming import (  # noqa: F401
+    format_target_name,
+    is_comet,
+    resolve_target,
+    target_dirname,
+)
 
 # module logger; handlers are attached to the "phot_calib" package logger by
 # setup_logger(), so messages from all phot_calib.* modules are captured.
-logger = logging.getLogger(__name__)
+# When the file is executed as a script (__name__ == "__main__") fall back to
+# the package-qualified name, otherwise these records never reach the handlers.
+logger = logging.getLogger("phot_calib.pc_run" if __name__ == "__main__" else __name__)
 
 # Warn when the nearest reusable master calibration frame is older than this
 # many days relative to the science frames being calibrated.
@@ -74,6 +86,11 @@ def setup_logger(log_dir: Path, name: str = "phot_calib"):
     emitted by any submodule (fits_log, fits_trim, fits_platesolve, ...) through
     ``logging.getLogger(__name__)`` propagate up and land in the same log file.
     """
+    # harmless per-file datfix/unitfix notices would otherwise flood the console;
+    # set here (a run entry point) rather than at import so importing the package
+    # as a library leaves global warning state untouched.
+    warnings.simplefilter("ignore", FITSFixedWarning)
+
     pkg_logger = logging.getLogger(name)
     pkg_logger.setLevel(logging.INFO)
 
@@ -85,8 +102,8 @@ def setup_logger(log_dir: Path, name: str = "phot_calib"):
     # Create log directory if needed
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    # Build timestamped filename
-    timestamp = datetime.now().isoformat().replace(":", "-")
+    # Build timestamped filename (seconds precision is enough)
+    timestamp = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
     logfile = log_dir / f"{timestamp}.log"
 
     # Handlers: file (plain) + console (tqdm-aware)
@@ -111,22 +128,12 @@ def setup_logger(log_dir: Path, name: str = "phot_calib"):
 
 
 def edit_header(header, n=None, mbias_file=None, mdark_file=None, mflat_file=None):
+    """Normalize IMAGETYP and stamp combine/provenance keywords.
+
+    ``n`` sets NCOMBINE; each ``m*_file`` records the master used in the
+    ZEROCOR / DARKCOR / FLATCOR keywords.
     """
-
-    Parameters
-    ----------
-
-    Returns
-    -------
-
-    """
-    typ_trans = {
-        "Bias Frame": "BIAS",
-        "Dark Frame": "DARK",
-        "Flat Field": "FLAT",
-        "Light Frame": "LIGHT",
-    }
-    header["IMAGETYP"] = typ_trans.get(header["IMAGETYP"], header["IMAGETYP"])
+    header["IMAGETYP"] = normalize_imagetyp(header["IMAGETYP"])
     if n:
         header["NCOMBINE"] = n
     if mbias_file:
@@ -139,16 +146,10 @@ def edit_header(header, n=None, mbias_file=None, mdark_file=None, mflat_file=Non
 
 
 def update_mcalibs(t, file, header, obsparam):
-    typ_trans = {
-        "Bias Frame": "BIAS",
-        "Dark Frame": "DARK",
-        "Flat Field": "FLAT",
-    }
     date_obs = header[obsparam["date_obs"]]
     jd_obs = Time(date_obs, format="isot").jd
     binning = header[obsparam["binning"][0]]
-    typ = header[obsparam["image_type"]]
-    typ = typ_trans.get(typ, typ)
+    typ = normalize_imagetyp(header[obsparam["image_type"]])
     if typ == "FLAT":
         filter = header[obsparam["filter"]]
     else:
@@ -167,12 +168,77 @@ def update_mcalibs(t, file, header, obsparam):
         naxis1,
         naxis2,
     ]
+    # reconcile the readoutm column with the current telescope config, so a
+    # config change after the log was created cannot break add_row
     if "readoutm" in obsparam.keys():
-        readoutm = header[obsparam["readoutm"]]
-        new_row.append(readoutm)
+        if "readoutm" not in t.colnames:
+            logger.warning(
+                "Master log has no 'readoutm' column but the telescope config "
+                "defines one: adding it with blank values for existing rows"
+            )
+            t["readoutm"] = np.full(len(t), "", dtype="U10")
+        new_row.append(header.get(obsparam["readoutm"], ""))
+    elif "readoutm" in t.colnames:
+        # config no longer defines readoutm: keep the column, store blank
+        new_row.append("")
     t.add_row(new_row)
     t = unique(t, keys=("filename", "jd_obs"))
     t.sort("jd_obs")
+    return t
+
+
+def _absolutize_paths(paths, root):
+    """Resolve stored (relative) master paths against the log's own directory.
+    Absolute paths (legacy logs) are kept unchanged."""
+    out = []
+    for p in paths:
+        pp = Path(str(p))
+        out.append(str(pp if pp.is_absolute() else root / pp))
+    return out
+
+
+def _relativize_paths(paths, root):
+    """Store master paths relative to the datacalib root when they live under
+    it (POSIX separators, so a log written on Windows still reads on Linux);
+    paths outside the tree are stored absolute."""
+    out = []
+    for p in paths:
+        pp = Path(str(p))
+        try:
+            out.append(pp.relative_to(root).as_posix())
+        except ValueError:
+            out.append(str(pp))
+    return out
+
+
+def read_mcalibs(logfile_mcalibs):
+    """Read the master-calibration log, or None if none exists yet.
+
+    The log is stored as ECSV (dtypes and empty values round-trip exactly).
+    A legacy RST ``.log`` from older pipeline versions is read transparently
+    and migrated to ECSV the next time the log is written.
+
+    Master paths are stored relative to the log's directory (the datacalib
+    root) so the data tree can move between machines/OSes; they are resolved
+    back to absolute paths here. Legacy absolute paths are kept as-is and
+    rewritten as relative the next time the log is saved.
+    """
+    logfile_mcalibs = Path(logfile_mcalibs)
+    if logfile_mcalibs.is_file():
+        fmt = "ecsv" if logfile_mcalibs.suffix == ".ecsv" else "rst"
+        t = ascii.read(logfile_mcalibs, format=fmt)
+    else:
+        legacy = logfile_mcalibs.with_suffix(".log")
+        if not legacy.is_file():
+            return None
+        t = ascii.read(legacy, format="rst")
+    # resolve stored paths against the log's location; sizes the string column
+    # to the data (no fixed U200 that would truncate a deep path)
+    t["filename"] = _absolutize_paths(t["filename"], logfile_mcalibs.parent)
+    # repair what RST cannot preserve; harmless no-ops on ECSV logs
+    t["filter"] = t["filter"].astype(str)
+    if hasattr(t["filter"], "filled"):
+        t["filter"] = t["filter"].filled("")
     return t
 
 
@@ -183,49 +249,89 @@ def get_mcalib(
     date_obs,
     filter=None,
     readoutm=None,
+    naxis=None,
     max_age_days=MAX_MASTER_AGE_DAYS,
 ):
-    """
+    """Return the nearest-in-time master frame of the requested kind, or None.
 
     Parameters
     ----------
-
-    Returns
-    -------
-
+    naxis : tuple of int, optional
+        (naxis1, naxis2) of the science frames; candidates with a different
+        image size are rejected (e.g. masters built with another trim).
     """
+    label = f"B{binning}" + (f", {filter}" if filter else "")
     t_sel = t[(t["type"] == typ) & (t["bin"] == binning)]
     if filter is not None:
         t_sel = t_sel[t_sel["filter"] == filter]
     if readoutm is not None and "readoutm" in t_sel.colnames:
         t_sel = t_sel[t_sel["readoutm"] == readoutm]
+    if naxis is not None and "naxis1" in t_sel.colnames and len(t_sel) > 0:
+        shape_ok = (t_sel["naxis1"] == naxis[0]) & (t_sel["naxis2"] == naxis[1])
+        if not shape_ok.any():
+            logger.warning(
+                f"Master {typ} ({label}) candidates exist but none match the "
+                f"science frame size {naxis[0]}x{naxis[1]}"
+            )
+            return None
+        t_sel = t_sel[shape_ok]
     if len(t_sel) == 0:
         return None
-    # Find the closest calibration file in time
+    # Find the closest calibration file in time; skip logged masters that no
+    # longer exist on disk and fall through to the next-nearest one
     t_sel["time_diff"] = abs(t_sel["jd_obs"] - Time(date_obs, format="isot").jd)
     t_sel.sort("time_diff")
-    age = float(t_sel["time_diff"][0])
-    selected = t_sel["filename"][0]
+    for row in t_sel:
+        selected = row["filename"]
+        age = float(row["time_diff"])
+        if Path(selected).is_file():
+            break
+        logger.warning(
+            f"Master {typ} ({label}) listed in the log is missing on disk, "
+            f"trying the next-nearest one: {selected}"
+        )
+    else:
+        logger.warning(f"All master {typ} ({label}) candidates are missing on disk")
+        return None
     if age > max_age_days:
-        label = f"B{binning}" + (f", {filter}" if filter else "")
         logger.warning(
             f"Nearest master {typ} ({label}) is {age:.0f} days from the "
             f"science frames: {selected}"
         )
+    else:
+        logger.info(
+            f"Using master {typ} ({label}): {selected} "
+            f"({age:.1f} d from science frames)"
+        )
     return selected
 
 
-def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display=False):
-    """
+def make_mcalibs(
+    traw,
+    obsparam,
+    logfile_mcalibs,
+    dir_datacalib,
+    nmin=5,
+    display=False,
+    max_age_days=MAX_MASTER_AGE_DAYS,
+):
+    """Build the master bias/dark/flat frames for one binning mode.
 
     Parameters
     ----------
     traw : Table, required
-        Table with data from only one binning mode and filter
+        Raw-data log restricted to a single binning mode (all image types and
+        filters of that binning).
+    nmin : int, optional
+        Minimum number of frames required to build a master; below that the
+        nearest master from ``logfile_mcalibs`` is reused instead.
+    max_age_days : float, optional
+        Warn when a reused master is further than this from the science frames.
 
     Returns
     -------
-
+    Table
+        The updated master-calibration log table.
     """
     mbias = mdark = mflat = None
     mbias_file = mdark_file = None
@@ -236,12 +342,21 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
         readoutm = traw["readoutm"][0]
     else:
         readoutm = None
+    # (trimmed) image size, for shape-aware master frame reuse
+    naxis = (traw["naxis1"][0], traw["naxis2"][0])
+
+    def _fun_load(file):
+        # eloy's default loader leaves FITS handles open (file locks on Windows)
+        return fits.getdata(file, memmap=False)
+
+    def _fun_exp(file):
+        # eloy's default reads the literal EXPTIME keyword; honor the
+        # telescope-specific exposure time keyword instead
+        return fits.getheader(file)[obsparam["exptime"]]
 
     # get master calibs table
-    if logfile_mcalibs.is_file():
-        tmcalib = ascii.read(logfile_mcalibs, format="rst")
-        tmcalib["filter"] = tmcalib["filter"].astype("U10")
-    else:
+    tmcalib = read_mcalibs(logfile_mcalibs)
+    if tmcalib is None:
         col_names = [
             "filename",
             "date_obs",
@@ -276,7 +391,7 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     # bias
     new_bias = False
     if len(bias) >= nmin:
-        mbias = calibration.master_bias(files=bias)
+        mbias = calibration.master_bias(files=bias, fun_load=_fun_load)
         header = fits.getheader(bias[0])
         header = edit_header(header, n=len(bias))
         mbias_file = dir_datacalib / f"mbias_B{binning}.fits"
@@ -284,8 +399,19 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
         fits.writeto(mbias_file, mbias, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mbias_file, header, obsparam)
         new_bias = True
+        logger.info(
+            f"Created master BIAS (B{binning}) from {len(bias)} frames -> {mbias_file}"
+        )
     elif len(tmcalib[tmcalib["type"] == "BIAS"]) > 0:
-        mbias_file = get_mcalib(tmcalib, "BIAS", binning, date_obs, readoutm=readoutm)
+        mbias_file = get_mcalib(
+            tmcalib,
+            "BIAS",
+            binning,
+            date_obs,
+            readoutm=readoutm,
+            naxis=naxis,
+            max_age_days=max_age_days,
+        )
         if mbias_file is not None:
             mbias = fits.getdata(mbias_file)
 
@@ -293,16 +419,30 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     new_dark = False
     if (len(darks) >= nmin) and (mbias_file is not None):
         # mbias_file is not None guarantees mbias was loaded above
-        mdark = calibration.master_dark(files=darks, bias=mbias)
+        mdark = calibration.master_dark(
+            files=darks, bias=mbias, fun_load=_fun_load, fun_exp=_fun_exp
+        )
         header = fits.getheader(darks[0])
         header = edit_header(header, n=len(darks), mbias_file=mbias_file)
+        header["BUNIT"] = ("adu/s", "master dark is scaled per second")
         mdark_file = dir_datacalib / f"mdark_B{binning}.fits"
         mdark = mdark.astype(np.float32)  # convert to float32
         fits.writeto(mdark_file, mdark, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mdark_file, header, obsparam)
         new_dark = True
+        logger.info(
+            f"Created master DARK (B{binning}) from {len(darks)} frames -> {mdark_file}"
+        )
     elif len(tmcalib[tmcalib["type"] == "DARK"]) > 0:
-        mdark_file = get_mcalib(tmcalib, "DARK", binning, date_obs, readoutm=readoutm)
+        mdark_file = get_mcalib(
+            tmcalib,
+            "DARK",
+            binning,
+            date_obs,
+            readoutm=readoutm,
+            naxis=naxis,
+            max_age_days=max_age_days,
+        )
         if mdark_file is not None:
             mdark = fits.getdata(mdark_file)
 
@@ -319,7 +459,9 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
                 f"Cannot build master flat {filter} B{binning}: missing master {missing}"
             )
             continue
-        mflat = calibration.master_flat(files=flats, bias=mbias, dark=mdark)
+        mflat = calibration.master_flat(
+            files=flats, bias=mbias, dark=mdark, fun_load=_fun_load, fun_exp=_fun_exp
+        )
         mflats_list.append(mflat)
         filter_list.append(filter)
         header = fits.getheader(flats[0])
@@ -331,9 +473,18 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
         mflat = mflat.astype(np.float32)  # convert to float32
         fits.writeto(mflat_file, mflat, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mflat_file, header, obsparam)
+        logger.info(
+            f"Created master FLAT (B{binning}, {filter}) from {len(flats)} "
+            f"frames -> {mflat_file}"
+        )
 
-    # update master calibs log table
-    tmcalib.write(logfile_mcalibs, format="ascii.rst", overwrite=True, comment=False)
+    # update master calibs log table (ECSV: dtypes round-trip exactly); paths
+    # are stored relative to the datacalib root so the tree stays portable
+    twrite = tmcalib.copy()
+    twrite["filename"] = _relativize_paths(
+        twrite["filename"], Path(logfile_mcalibs).parent
+    )
+    twrite.write(logfile_mcalibs, format="ascii.ecsv", overwrite=True)
 
     # Plot master calibs
     if display:
@@ -357,33 +508,65 @@ def make_mcalibs(traw, obsparam, logfile_mcalibs, dir_datacalib, nmin=5, display
     return tmcalib
 
 
-def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
-    """
+def calibration_sequence(
+    t, obsparam, logfile_mcalibs, dir_datacalib, max_age_days=MAX_MASTER_AGE_DAYS
+):
+    """Calibrate the science frames of one filter/binning group.
+
+    Selects the nearest-in-time master bias/dark/flat from the master log
+    (strict policy: the whole group is skipped if any master is missing) and
+    writes the calibrated frames to ``dir_datacalib``.
 
     Parameters
     ----------
+    t : Table, required
+        Science-frame log restricted to a single filter and binning mode.
+    max_age_days : float, optional
+        Warn when a selected master is further than this from the science
+        frames.
 
     Returns
     -------
-
+    list of pathlib.Path
+        The calibrated files written (empty if the group was skipped).
     """
 
     # get science files
     lights = t["filename"]
 
     # get master calib log table
-    tmcalib = ascii.read(logfile_mcalibs, format="rst")
-    # select only master frame without filter or with same filter as sciences frames
-    tmcalib = tmcalib[(tmcalib["filter"].mask) | (tmcalib["filter"] == t["filter"][0])]
+    tmcalib = read_mcalibs(logfile_mcalibs)
+    if tmcalib is None:
+        logger.warning(
+            f"Skipping calibration of {t['filter'][0]} B{t['bin'][0]}: "
+            f"no master calibration log at {logfile_mcalibs}"
+        )
+        return []
+    # select only master frame without filter or with same filter as the
+    # science frames (read_mcalibs normalizes "no filter" to an empty string)
+    tmcalib = tmcalib[(tmcalib["filter"] == "") | (tmcalib["filter"] == t["filter"][0])]
     if "readoutm" in t.colnames:
         readoutm = t["readoutm"][0]
     else:
         readoutm = None
+    naxis = (t["naxis1"][0], t["naxis2"][0])
     mbias_file = get_mcalib(
-        tmcalib, "BIAS", t["bin"][0], t["date_obs"][0], readoutm=readoutm
+        tmcalib,
+        "BIAS",
+        t["bin"][0],
+        t["date_obs"][0],
+        readoutm=readoutm,
+        naxis=naxis,
+        max_age_days=max_age_days,
     )
     mdark_file = get_mcalib(
-        tmcalib, "DARK", t["bin"][0], t["date_obs"][0], readoutm=readoutm
+        tmcalib,
+        "DARK",
+        t["bin"][0],
+        t["date_obs"][0],
+        readoutm=readoutm,
+        naxis=naxis,
+        max_age_days=max_age_days,
     )
     mflat_file = get_mcalib(
         tmcalib,
@@ -392,6 +575,8 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
         t["date_obs"][0],
         filter=t["filter"][0],
         readoutm=readoutm,
+        naxis=naxis,
+        max_age_days=max_age_days,
     )
     # strict policy: skip this filter/binning group if any master is missing
     missing = [
@@ -414,10 +599,15 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
     mdark = fits.getdata(mdark_file)
     mflat = fits.getdata(mflat_file)
 
+    # create the output dir only now that a master set is available: a group
+    # skipped by the strict policy above leaves no empty target subfolder behind
+    dir_datacalib.mkdir(parents=True, exist_ok=True)
+
     files_calib = []
     for file in tqdm(lights):
-        data = fits.getdata(file)
-        header = fits.getheader(file)
+        with fits.open(file, memmap=False) as hdul:
+            data = hdul[0].data
+            header = hdul[0].header
         exposure = header[obsparam["exptime"]]
         calib_data = calibration.calibrate(data, exposure, mdark, mflat, mbias)
 
@@ -435,74 +625,108 @@ def calibration_sequence(t, obsparam, logfile_mcalibs, dir_datacalib):
     return files_calib
 
 
-def write_plot(writer):
-    """ """
-    buf = io.BytesIO()
-    plt.savefig(buf)
-    writer.append_data(imageio.imread(buf))
-    plt.close()
+def _compass(ax, wcs, w, h):
+    """Orientation key in the lower-right: the image pixel axes (x, y in
+    white) and the celestial North/East (gold), the latter from the WCS
+    (N = position angle 0, E = 90, i.e. East of North). All four share an
+    origin and are drawn in data (= pixel) coordinates."""
+    ox, oy = 0.92 * w, 0.08 * h
+    L = 0.05 * min(w, h)
+    arrows = [((1.0, 0.0), "x", "white", 1.0), ((0.0, 1.0), "y", "white", 1.0)]
+    try:
+        c0 = wcs.pixel_to_world(ox, oy)
+        pn = wcs.world_to_pixel(c0.directional_offset_by(0 * u.deg, 30 * u.arcsec))
+        pe = wcs.world_to_pixel(c0.directional_offset_by(90 * u.deg, 30 * u.arcsec))
+        nv = np.array([pn[0] - ox, pn[1] - oy])
+        nv /= np.hypot(*nv) or 1.0
+        ev = np.array([pe[0] - ox, pe[1] - oy])
+        ev /= np.hypot(*ev) or 1.0
+        arrows += [
+            ((nv[0], nv[1]), "N", "gold", 0.8),
+            ((ev[0], ev[1]), "E", "gold", 0.8),
+        ]
+    except Exception:
+        pass  # no/invalid WCS -> pixel axes only
+    for (dx, dy), lab, col, fl in arrows:
+        ax.annotate(
+            "",
+            xy=(ox + fl * L * dx, oy + fl * L * dy),
+            xytext=(ox, oy),
+            arrowprops=dict(arrowstyle="-|>", color=col, lw=1.4, shrinkA=0, shrinkB=0),
+            zorder=6,
+        )
+        ax.text(
+            ox + 1.32 * fl * L * dx,
+            oy + 1.32 * fl * L * dy,
+            lab,
+            color=col,
+            fontsize=8,
+            ha="center",
+            va="center",
+            fontweight="bold",
+            zorder=6,
+        )
 
 
-def make_video(t, obsparam, date_obs, dir_datacalib):
-    """
+def make_video(t, obsparam, date_obs, dir_datacalib, fps=5):
+    """Write an MP4 of the frames in ``t``, one video frame per image.
 
-    Parameters
-    ----------
-
-    Returns
-    -------
-
+    The matplotlib figure is created once and updated per frame
+    (``set_data``/``set_text``), which is much faster than rebuilding it
+    for every image.
     """
     outname = f"{obsparam['observatory_abbrv']}_{date_obs}.mp4"
     writer = imageio.get_writer(
-        dir_datacalib / outname, mode="I", fps=5, format="FFMPEG"
+        dir_datacalib / outname, mode="I", fps=fps, format="FFMPEG"
     )
 
-    for i, row in enumerate(tqdm(t)):
-        data = fits.getdata(row["filename"])
-        header = fits.getheader(row["filename"])
-        fig, ax = plt.subplots()
+    figsize = (10, 12 * t["naxis2"][0] / t["naxis1"][0])  # maintain aspect ratio
+    fig, ax = plt.subplots(figsize=figsize)
+    im = txt_stamp = None
+    try:
+        for i, row in enumerate(tqdm(t)):
+            with fits.open(row["filename"], memmap=False) as hdul:
+                data = hdul[0].data
+                header = hdul[0].header
+            h, w = data.shape
+            wcs = WCS(header)
+            scaled = viz.z_scale(data)
+            stamp = f"{i + 1}/{len(t)} : {header[obsparam['date_obs']]}"
 
-        ax.imshow(viz.z_scale(data), cmap="Greys_r", origin="lower")
+            if im is None or scaled.shape != im.get_array().shape:
+                # first frame, or image size changed (e.g. another binning)
+                ax.clear()
+                im = ax.imshow(scaled, cmap="Greys_r", origin="lower", vmin=0, vmax=1)
+                txt_stamp = ax.annotate(
+                    stamp,
+                    xy=(0, 1),
+                    ha="left",
+                    va="top",
+                    xycoords="axes fraction",
+                    xytext=(+1, -1),
+                    textcoords="offset points",
+                    fontsize=10,
+                    color="white",
+                )
+                fig.tight_layout()
+            else:
+                im.set_data(scaled)
+                txt_stamp.set_text(stamp)
 
-        ax.annotate(
-            f"{row['object']} ({row['filter']})",
-            xy=(0, 1),
-            ha="left",
-            va="top",
-            xycoords="axes fraction",
-            xytext=(1, -1),
-            textcoords="offset points",
-            fontsize=10,
-            color="white",
-        )
-        ax.annotate(
-            obsparam["observatory_name"],
-            xy=(0, 0),
-            ha="left",
-            va="bottom",
-            xycoords="axes fraction",
-            xytext=(1, +1),
-            textcoords="offset points",
-            fontsize=10,
-            color="white",
-        )
-        ax.annotate(
-            f"{i + 1}/{len(t)} : {header[obsparam['date_obs']]}",
-            xy=(1, 0),
-            ha="right",
-            va="bottom",
-            xycoords="axes fraction",
-            xytext=(-1, +1),
-            textcoords="offset points",
-            fontsize=10,
-            color="white",
-        )
-        fig.tight_layout()
+            _compass(ax, wcs, w, h)
 
-        write_plot(writer)
+            ax.set_title(
+                f"{obsparam['observatory_name']} ({obsparam['observatory_code']}) - {format_target_name(row['object'])} - {row['filter']}"
+            )
 
-    writer.close()
+            buf = io.BytesIO()
+            fig.savefig(buf)
+            writer.append_data(imageio.imread(buf))
+    finally:
+        plt.close(fig)
+        writer.close()
+
+    return dir_datacalib / outname
 
 
 def main(
@@ -511,60 +735,75 @@ def main(
     plate_solve=False,
     safe_mode=False,
     nstars=15,
+    threshold=20,
     interactive=False,
     telescopes_path=None,
+    nmin=5,
+    max_master_age=MAX_MASTER_AGE_DAYS,
+    video=True,
+    fps=5,
+    solver="twirl",
+    astrometry_cache=None,
 ):
-    """
+    """Process one night: log, trim, build masters, calibrate, video.
 
     Parameters
     ----------
-
-    Returns
-    -------
-
+    dir_dataraw : pathlib.Path, required
+        Night directory, expected at ``<observatory>/dataraw/<night>``.
+    nmin : int, optional
+        Minimum number of frames required to build a master frame.
+    max_master_age : float, optional
+        Warn when a reused master is older than this (days).
+    video : bool, optional
+        Make the MP4 of the calibrated science frames.
+    fps : int, optional
+        Frames per second of the video.
     """
+    t0 = time.monotonic()
+    # guard the expected layout; a mislaid path would otherwise silently
+    # create datacalib/datatrim trees somewhere surprising
+    if dir_dataraw.parent.name != "dataraw":
+        raise ValueError(
+            "Expected the night directory to sit in a 'dataraw' folder "
+            f"(<observatory>/dataraw/<night>), got: {dir_dataraw}"
+        )
     dir_datacalib = dir_dataraw.parent.parent / "datacalib" / dir_dataraw.name
     dir_datacalib.mkdir(parents=True, exist_ok=True)
 
-    # start logs
-    logger = setup_logger(dir_dataraw)
+    # start logs; run logs go next to the calibrated data so the raw data
+    # directory stays pristine
+    logger = setup_logger(dir_datacalib)
 
     # make logs of the raw data and get the telescope specific params dict
     traw, logfile_raw, obsparam, date_obs = fits_log(
         dir_dataraw, telescopes_path=telescopes_path
     )
     files = traw["filename"]  # list of file names
-    _ = logger.info(f"Processing data in {dir_dataraw}")
-    _ = logger.info(f"Raw data logged in {logfile_raw}")
-    _ = logger.info(f"Date of observation: {date_obs}")
-    _ = logger.info(f"Observatory: {obsparam['observatory_name']}")
-    _ = logger.info(f"Telescope: {obsparam['telescope']}")
-    _ = logger.info(f"Instrument: {obsparam['instrument']}")
-    _ = logger.info(f"Found {len(files)} fits file in {dir_dataraw}")
+    logger.info(f"Processing data in {dir_dataraw}")
+    logger.info(f"Raw data logged in {logfile_raw}")
+    logger.info(f"Date of observation: {date_obs}")
+    logger.info(f"Observatory: {obsparam['observatory_name']}")
+    logger.info(f"Telescope: {obsparam['telescope']}")
+    logger.info(f"Instrument: {obsparam['instrument']}")
+    logger.info(f"Found {len(files)} fits files in {dir_dataraw}")
 
-    for binning in set(traw["bin"]):
+    # one summary line per binning, with per-filter counts for FLAT/LIGHT,
+    # e.g. "Files B2: BIAS 11 | DARK 11 | FLAT 32 (I 16, R 16) | LIGHT 214 (R 214)"
+    for binning in sorted(set(traw["bin"])):
         traw_b = traw[traw["bin"] == binning]
-        len_bias = len(traw_b[traw_b["type"] == "BIAS"])
-        len_dark = len(traw_b[traw_b["type"] == "DARK"])
-        len_flat = len(traw_b[traw_b["type"] == "FLAT"])
-        len_light = len(traw_b[traw_b["type"] == "LIGHT"])
-        _ = logger.info(f"Files : {len_bias:3d}  BIAS     B{binning}")
-        _ = logger.info(f"Files : {len_dark:3d}  DARK     B{binning}")
-        _ = logger.info(f"Files : {len_flat:3d}  FLAT     B{binning}")
-        _ = logger.info(f"Files : {len_light:3d}  LIGHT    B{binning}")
-        traw_bf = traw_b[traw_b["type"] == "FLAT"]
-        for filter in set(traw_bf["filter"]):
-            len_flat = len(traw_bf[traw_bf["filter"] == filter])
-            _ = logger.info(
-                f"Files : {len_flat:3d} {' FLAT'.rjust(1)} {filter.rjust(3)} B{binning}"
-            )
-        traw_bl = traw_b[traw_b["type"] == "LIGHT"]
-        for filter in set(traw_bl["filter"]):
-            len_light = len(traw_bl[traw_bl["filter"] == filter])
-            _ = logger.info(
-                f"Files : {len_light:3d} {'LIGHT'.rjust(1)} "
-                f"{filter.rjust(3)} B{binning}"
-            )
+        parts = []
+        for typ in ("BIAS", "DARK", "FLAT", "LIGHT"):
+            traw_bt = traw_b[traw_b["type"] == typ]
+            part = f"{typ} {len(traw_bt)}"
+            if typ in ("FLAT", "LIGHT") and len(traw_bt) > 0:
+                per_filter = ", ".join(
+                    f"{flt} {np.count_nonzero(traw_bt['filter'] == flt)}"
+                    for flt in sorted(set(traw_bt["filter"]))
+                )
+                part = f"{part} ({per_filter})"
+            parts.append(part)
+        logger.info(f"Files B{binning}: " + " | ".join(parts))
 
     # trim images: raw data is left untouched; trimmed copies go to a sibling
     # datatrim/<night> dir and the in-memory paths are updated to point there.
@@ -577,65 +816,137 @@ def main(
         for i in np.where(traw["bin"] == binning)[0]:
             trimmed = fits_trim(traw["filename"][i], trim, outdir=dir_datatrim)
             traw["filename"][i] = str(trimmed)
-        _ = logger.info(f"Files B{binning} trimmed by {trim} -> {dir_datatrim}")
+            # keep image sizes in sync for shape-aware master matching
+            hdr = fits.getheader(trimmed)
+            traw["naxis1"][i] = hdr["NAXIS1"]
+            traw["naxis2"][i] = hdr["NAXIS2"]
+        logger.info(f"Files B{binning} trimmed by {trim} -> {dir_datatrim}")
 
-    # get master calibs log file
-    logfile_mcalibs = f"{obsparam['observatory_abbrv']}_mcalibs.log"
+    # get master calibs log file (a legacy .log is migrated on first use)
+    logfile_mcalibs = f"{obsparam['observatory_abbrv']}_mcalibs.ecsv"
     logfile_mcalibs = dir_dataraw.parents[1] / "datacalib" / logfile_mcalibs
     # make master frames
     if len(traw[traw["type"] != "LIGHT"]) == 0:
-        _ = logger.info("No calibration frame to process")
+        logger.info("No calibration frame to process")
     else:
         for binning in set(traw["bin"]):
             traw_b = traw[traw["bin"] == binning]
             logger.info(f"Building B{binning} master calibrations...")
-            _ = make_mcalibs(
+            make_mcalibs(
                 traw_b,
                 obsparam,
                 logfile_mcalibs,
                 dir_datacalib,
-                nmin=5,
+                nmin=nmin,
                 display=display,
+                max_age_days=max_master_age,
             )
-        _ = logger.info(f"Master calibrations built and logged to {logfile_mcalibs}")
+        logger.info(f"Master calibrations built and logged to {logfile_mcalibs}")
 
-    # calibration
+    # calibration: one subfolder per target and filter, so calibrated frames
+    # are grouped as datacalib/<night>/<target>_<abbrv>_<date>_<filter>/
+    # (master frames stay in the datacalib/<night> root).
     tsci = traw[traw["type"] == "LIGHT"]
     files_calib_list = []
     for binning in set(tsci["bin"]):
         tsci_b = tsci[tsci["bin"] == binning]
         for filter in set(tsci_b["filter"]):
             tsci_bf = tsci_b[tsci_b["filter"] == filter]
-            logger.info(f"Building calibrated images {filter} - B{binning} ...")
-            files_calib = calibration_sequence(
-                tsci_bf, obsparam, logfile_mcalibs, dir_datacalib
-            )
-            files_calib_list.append(files_calib)
-    _ = logger.info(f"Image calibration done in {dir_datacalib}")
+            for obj in set(tsci_bf["object"]):
+                tsci_bfo = tsci_bf[tsci_bf["object"] == obj]
+                target = target_dirname(obj)
+                subdir = dir_datacalib / (
+                    f"{target}_{obsparam['observatory_abbrv']}_{date_obs}_{filter}"
+                )
+                logger.info(
+                    f"Building calibrated images {target} {filter} - B{binning} "
+                    f"-> {subdir.name}"
+                )
+                files_calib = calibration_sequence(
+                    tsci_bfo,
+                    obsparam,
+                    logfile_mcalibs,
+                    subdir,
+                    max_age_days=max_master_age,
+                )
+                files_calib_list.append(files_calib)
+    logger.info(f"Image calibration done in {dir_datacalib}")
 
     # plate-solving
     if plate_solve:
-        _ = logger.info("Plate-solving calibrated images...")
+        logger.info("Plate-solving calibrated images...")
         for files in files_calib_list:
             fits_platesolve(
                 files,
                 nstars=nstars,
+                threshold=threshold,
+                solver=solver,
+                astrometry_cache=astrometry_cache,
                 safe_mode=safe_mode,
                 verbose=False,
                 display=False,
                 interactive=interactive,
                 telescopes_path=telescopes_path,
             )
-        _ = logger.info("Plate-solving done")
+        logger.info("Plate-solving done")
 
     # make logs of the calibrated data
-    tcalib, logfile_sci, _, _ = fits_log(dir_datacalib, telescopes_path=telescopes_path)
-    _ = logger.info(f"Calibrated data logged in {logfile_sci}")
+    try:
+        tcalib, logfile_sci, _, _ = fits_log(
+            dir_datacalib, telescopes_path=telescopes_path
+        )
+    except ValueError:
+        logger.warning(
+            f"No calibrated data found in {dir_datacalib}: "
+            "skipping calibrated data log and video"
+        )
+        tcalib = None
+    if tcalib is not None:
+        logger.info(f"Calibrated data logged in {logfile_sci}")
 
-    # make video of the calibrated images
-    _ = logger.info("Making video of calibrated images")
-    make_video(tcalib, obsparam, date_obs, dir_datacalib)
-    _ = logger.info("Video done")
+        # make video of the calibrated science images (not the master frames,
+        # which live in the same directory)
+        tlights = tcalib[tcalib["type"] == "LIGHT"]
+        if not video:
+            logger.info("Video disabled (--no-video)")
+        elif len(tlights) == 0:
+            logger.warning("No calibrated science frame: skipping video")
+        else:
+            logger.info("Making video of calibrated images")
+            video_out = make_video(tlights, obsparam, date_obs, dir_datacalib, fps=fps)
+            logger.info(f"Video saved at {video_out}")
+
+    # per-night summary
+    n_frames = sum(len(fc) for fc in files_calib_list)
+    n_ok = sum(1 for fc in files_calib_list if fc)
+    elapsed = timedelta(seconds=round(time.monotonic() - t0))
+    logger.info(
+        f"Night {date_obs} done: {n_frames} frames calibrated "
+        f"({n_ok}/{len(files_calib_list)} filter/binning groups), elapsed {elapsed}"
+    )
+
+
+def run_nights(dir_dataraw_list, **kwargs):
+    """Process each night independently: a failure in one night is logged and
+    the batch continues with the next one.
+
+    Returns the list of night names that failed.
+    """
+    failed = []
+    for dir_dataraw in dir_dataraw_list:
+        try:
+            main(dir_dataraw, **kwargs)
+        except Exception:
+            logging.getLogger("phot_calib").exception(
+                f"Night {dir_dataraw.name} failed; continuing with the next night"
+            )
+            failed.append(dir_dataraw.name)
+    if failed:
+        logging.getLogger("phot_calib").warning(
+            f"{len(failed)}/{len(dir_dataraw_list)} night(s) failed: "
+            f"{', '.join(failed)}"
+        )
+    return failed
 
 
 #
@@ -670,6 +981,50 @@ def cli():
     )
     parser.add_argument(
         "-n", "--nstars", help="Number of catalog stars to use", type=int, default=15
+    )
+    parser.add_argument(
+        "--threshold",
+        help="Star-detection threshold used during plate-solving (default: 20)",
+        type=int,
+        default=20,
+    )
+    parser.add_argument(
+        "--solver",
+        help="Plate-solving backend: 'twirl' (default) or 'astrometry' "
+        "(astrometry.net, more robust on dense fields; needs the 'astrometry' "
+        "extra, Linux/macOS)",
+        choices=["twirl", "astrometry"],
+        default="twirl",
+    )
+    parser.add_argument(
+        "--astrometry-cache",
+        help="Directory for astrometry.net index files",
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--nmin",
+        help="Minimum number of frames required to build a master (default: 5)",
+        type=int,
+        default=5,
+    )
+    parser.add_argument(
+        "--max-master-age",
+        help="Warn when a reused master calibration frame is older than this "
+        "many days (default: 14)",
+        type=float,
+        default=MAX_MASTER_AGE_DAYS,
+    )
+    parser.add_argument(
+        "--no-video",
+        help="Skip making the MP4 of the calibrated images",
+        action="store_true",
+    )
+    parser.add_argument(
+        "--fps",
+        help="Frames per second of the calibrated-images video (default: 5)",
+        type=int,
+        default=5,
     )
     parser.add_argument(
         "-i",
@@ -709,17 +1064,25 @@ def cli():
                 continue
             dir_dataraw_list.append(listraw.parent / line)
 
-    for dir_dataraw in dir_dataraw_list:
-        main(
-            dir_dataraw,
-            display=display,
-            plate_solve=plate_solve,
-            safe_mode=safe_mode,
-            nstars=nstars,
-            interactive=interactive,
-            telescopes_path=telescopes_path,
-        )
+    failed = run_nights(
+        dir_dataraw_list,
+        display=display,
+        plate_solve=plate_solve,
+        safe_mode=safe_mode,
+        nstars=nstars,
+        threshold=args.threshold,
+        interactive=interactive,
+        telescopes_path=telescopes_path,
+        nmin=args.nmin,
+        max_master_age=args.max_master_age,
+        video=not args.no_video,
+        fps=args.fps,
+        solver=args.solver,
+        astrometry_cache=args.astrometry_cache,
+    )
+    # non-zero exit when any night failed, so wrapping scripts / CI can tell
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    cli()
+    raise SystemExit(cli())
