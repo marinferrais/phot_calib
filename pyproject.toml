@@ -1,3 +1,7 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "phot-calib"
 version = "0.1.0"
@@ -12,13 +16,21 @@ dependencies = [
     "numpy>=1.26.4",
     "tqdm>=4.67.3",
     "twirl>=0.5.1",
+    "space-rocks>=1.9.16",
 ]
+[project.optional-dependencies]
+# astrometry.net plate-solving backend (Linux/macOS only; the package compiles
+# a C engine and will not build on Windows). Enable with: uv sync --extra astrometry
+astrometry = ["astrometry>=4.0.0"]
+
 [project.scripts]
 pc_run = "phot_calib.pc_run:cli"
-[tool.uv]
-package = true
-[tool.setuptools.packages.find]
-where = ["src"]
+pc_log = "phot_calib.fits_log:cli"
+pc_trim = "phot_calib.fits_trim:cli"
+pc_platesolve = "phot_calib.fits_platesolve:cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/phot_calib"]
 
 [dependency-groups]
 dev = [
