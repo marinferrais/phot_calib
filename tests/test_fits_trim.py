@@ -69,3 +69,18 @@ def test_invalid_trim_length_raises(tmp_path):
     _write_fits(raw, (10, 10))
     with pytest.raises(ValueError):
         fits_trim(raw, [1, 2, 3], outdir=tmp_path / "t")
+
+
+def test_trim_shifts_wcs_reference_pixel(tmp_path):
+    raw = tmp_path / "wcs.fits"
+    data = np.zeros((10, 10), dtype=np.float32)
+    h = fits.Header()
+    h["CRPIX1"] = 100.0
+    h["CRPIX2"] = 50.0
+    fits.writeto(raw, data, h)
+
+    out = fits_trim(raw, [2, 0, 3, 0], outdir=tmp_path / "t")
+
+    hdr = fits.getheader(out)
+    assert hdr["CRPIX1"] == 98.0  # shifted by the x-start trim
+    assert hdr["CRPIX2"] == 47.0  # shifted by the y-start trim
