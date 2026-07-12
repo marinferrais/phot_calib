@@ -20,19 +20,27 @@ from pathlib import Path
 from astropy.io import fits, ascii
 from astropy.table import Table, vstack, unique
 from astropy.time import Time
-from astropy.wcs import WCS
+from astropy.wcs import WCS, FITSFixedWarning
 
 # for nan handling
 import numpy as np
 
+import warnings
+
 # pipeline-specific imports
-try:
-    from phot_calib.telescopes import get_telescope_parameters
-except ImportError:  # standalone script: telescopes.py sits next to this file
-    from telescopes import get_telescope_parameters  # type: ignore
+from phot_calib.telescopes import (
+    INSTRUMENT_TRANSLATIONS,
+    normalize_imagetyp,
+    resolve_obsparam,
+)
+from phot_calib.naming import resolve_object
 
 # module logger; captured by the "phot_calib" package logger from the pipeline.
-logger = logging.getLogger(__name__)
+# Use the package-qualified name when run as a script so records still reach
+# the pipeline's handlers.
+logger = logging.getLogger(
+    "phot_calib.fits_log" if __name__ == "__main__" else __name__
+)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -68,26 +76,19 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     t : Table
         Astropy Table with the data logs.
     """
-    telescope_parameters = get_telescope_parameters(telescopes_path)
-
-    inst_trans = {
-        "ASI Camera (2)": "ZWO ASI2600MM Pro",  # Fix for RO with MDL
-    }
-
-    typ_trans = {
-        "Bias Frame": "BIAS",
-        "Dark Frame": "DARK",
-        "Flat Field": "FLAT",
-        "Light Frame": "LIGHT",
-        "EXPOSE": "LIGHT",
-    }
-
-    # get fits file names
+    # get fits file names from the directory and its immediate subfolders only
+    # (per-target calibrated folders, AutoFlat, ...): deeper trees belong to
+    # analysis products (e.g. mophot_*/calib/) and must not enter the night
+    # log. Suffixes are matched case-insensitively (glob patterns are
+    # case-sensitive on Linux) and sorted for a stable order across OSes.
     dir_data = Path(dir_data)
-    files = []
-    suffix_list = [".fits", ".fts", "fit"]
-    for suffix in suffix_list:
-        files.extend(dir_data.rglob(f"*{suffix}"))
+    suffix_list = (".fits", ".fts", ".fit")
+    files = sorted(
+        f
+        for pattern in ("*", "*/*")
+        for f in dir_data.glob(pattern)
+        if f.is_file() and f.suffix.lower() in suffix_list
+    )
 
     if len(files) == 0:
         raise ValueError(f"No data found in {dir_data} with suffixes {suffix_list}")
@@ -96,9 +97,9 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     header = fits.getheader(files[0])
     telescope = header["TELESCOP"]
     instrument = header["INSTRUME"]
-    instrument = inst_trans.get(instrument, instrument)
+    instrument = INSTRUMENT_TRANSLATIONS.get(instrument, instrument)
     # get telescope specific params dict
-    obsparam = telescope_parameters[f"{telescope} {instrument}"]
+    obsparam = resolve_obsparam(header, telescopes_path=telescopes_path)
     date = get_date(header[obsparam["date_obs"]])
     if "readoutm" in obsparam.keys():
         readoutm = header[obsparam["readoutm"]]
@@ -107,7 +108,18 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     date_obs, object, bin, typ, exptime, ccd_temp = [], [], [], [], [], []
     filter, ra, dec, airmass = [], [], [], []
     naxis1, naxis2, pierside = [], [], []
+    number, name = [], []
     hasWCS = []
+    # memoize rocks lookups so each distinct target is resolved only once
+    resolved_cache = {}
+
+    # RA/Dec are stored either as floats (degrees) or as sexagesimal strings,
+    # depending on the telescope. Use a matching missing-value sentinel so a
+    # night without pointing info (e.g. flats-only) yields the same column
+    # dtype as science nights and stacks cleanly into the cumulative log.
+    # (np.nan on a sexagesimal telescope makes an all-float column that
+    # vstack cannot merge with the string ra/dec of the yearly log.)
+    radec_missing = np.nan if obsparam["radec_separator"] == "XXX" else ""
 
     for file in files:
         header = fits.getheader(file)
@@ -117,7 +129,7 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
         # wildcard, so the order in which files are scanned does not matter.
         date_i = get_date(header[obsparam["date_obs"]])
         iinstrument = header["INSTRUME"]
-        iinstrument = inst_trans.get(iinstrument, iinstrument)
+        iinstrument = INSTRUMENT_TRANSLATIONS.get(iinstrument, iinstrument)
         if telescope and header["TELESCOP"] and header["TELESCOP"] != telescope:
             raise ValueError(
                 f"Multiple telescope detected : {telescope}, {header['TELESCOP']} ..."
@@ -135,38 +147,37 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
                     f"Multiple readout mode detected : {readoutm}, {readoutm_i} ..."
                 )
 
+        # date, binning, image type and size are structural (grouping keys):
+        # fail loud if missing. The remaining metadata columns fall back to
+        # a default so one incomplete header cannot abort the whole night.
         date_obs.append(header[obsparam["date_obs"]])
-        if obsparam["object"] in header.keys():
-            object.append(header[obsparam["object"]])
-        else:
-            object.append("")
         bin.append(header[obsparam["binning"][0]])
-        ityp = header[obsparam["image_type"]]
-        typ.append(typ_trans.get(ityp, ityp))
-        exptime.append(header[obsparam["exptime"]])
-        if typ[-1] in ["LIGHT", "FLAT"]:
-            filter.append(header[obsparam["filter"]])
-        else:
-            filter.append("")
-        if obsparam["ra"] in header.keys():
-            ra.append(header[obsparam["ra"]])
-        else:
-            ra.append(np.nan)
-        if obsparam["dec"] in header.keys():
-            dec.append(header[obsparam["dec"]])
-        else:
-            dec.append(np.nan)
-        if obsparam["airmass"] in header.keys():
-            airmass.append(header[obsparam["airmass"]])
-        else:
-            airmass.append(np.nan)
-        ccd_temp.append(header[obsparam["ccd_temp"]])
+        typ.append(normalize_imagetyp(header[obsparam["image_type"]]))
         naxis1.append(header[obsparam["extent"][0]])
         naxis2.append(header[obsparam["extent"][1]])
-        if "PIERSIDE" in header.keys():
-            pierside.append(header["PIERSIDE"])
+        object.append(header.get(obsparam["object"], ""))
+        exptime.append(header.get(obsparam["exptime"], np.nan))
+        if typ[-1] in ["LIGHT", "FLAT"]:
+            filter.append(header.get(obsparam["filter"], ""))
         else:
-            pierside.append("")
+            filter.append("")
+        ra.append(header.get(obsparam["ra"], radec_missing))
+        dec.append(header.get(obsparam["dec"], radec_missing))
+        airmass.append(header.get(obsparam["airmass"], np.nan))
+        ccd_temp.append(header.get(obsparam["ccd_temp"], np.nan))
+        pierside.append(header.get("PIERSIDE", ""))
+
+        # resolve the target's number/name for science frames only (calibration
+        # frames carry a flat-field or empty OBJECT that rocks cannot identify)
+        if typ[-1] == "LIGHT":
+            obj = object[-1]
+            if obj not in resolved_cache:
+                resolved_cache[obj] = resolve_object(obj)
+            num_i, name_i = resolved_cache[obj]
+        else:
+            num_i, name_i = "", ""
+        number.append(num_i)
+        name.append(name_i)
 
         wcs = WCS(header)
         if wcs.is_celestial:
@@ -179,6 +190,8 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     t["date_obs"] = date_obs
     t["jd_obs"] = [Time(date, format="isot").jd for date in date_obs]
     t["object"] = object
+    t["number"] = number
+    t["name"] = name
     t["bin"] = bin
     t["type"] = typ
     t["exptime"] = exptime
@@ -193,18 +206,21 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     t["WCS"] = hasWCS
     if "readoutm" in obsparam.keys():
         t["readoutm"] = [readoutm] * len(t)
-    # fixing string length
-    t["filename"] = t["filename"].astype("U200")
-    t["object"] = t["object"].astype("U20")
-    t["filter"] = t["filter"].astype("U10")
+    # normalize to string columns sized to the data. A fixed U-width would
+    # silently truncate long values (e.g. a comet designation past 20 chars or
+    # a deep path past 200); vstack widens columns to the longest entry when
+    # nights accumulate into the year log, so dynamic widths stay consistent.
+    for col in ("filename", "object", "number", "name", "filter"):
+        t[col] = t[col].astype(str)
 
     # numeric display formats only apply to numeric columns; some telescopes
-    # (e.g. TRAPPIST) store RA/Dec as sexagesimal strings rather than degrees
-    for col, fmt in (("ra", ".5f"), ("dec", ".5f")):
+    # store RA/Dec as sexagesimal strings rather than degrees
+    for col, fmt in (
+        ("airmass", ".3f"),
+        ("ccd_temp", ".2f"),
+    ):
         if np.issubdtype(t[col].dtype, np.number):
             t[col].format = fmt
-    t["airmass"].format = ".3f"
-    t["ccd_temp"].format = ".2f"
 
     # sort chronologicaly
     t.sort("jd_obs")
@@ -215,19 +231,38 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
         print(f"> Writing data logs to : {logfile}")
     t.write(logfile, format="ascii.rst", overwrite=True, comment=False)
 
-    # make log of all files
-    logfile_all = logfile.parents[1] / f"{obsparam['observatory_abbrv']}_{date[:4]}.log"
+    # make log of all files. Stored as ECSV so dtypes and empty values
+    # round-trip exactly (RST re-read an all-blank string column as int64);
+    # a legacy RST .log from older pipeline versions is migrated on first use.
+    logfile_all = (
+        logfile.parents[1] / f"{obsparam['observatory_abbrv']}_{date[:4]}.ecsv"
+    )
+    legacy_all = logfile_all.with_suffix(".log")
+    tall = None
     if logfile_all.is_file():
-        tall = ascii.read(logfile_all, format="rst")
-        tall["filename"] = tall["filename"].astype("U200")
-        tall["object"] = tall["object"].astype("U20")
-        tall["filter"] = tall["filter"].astype("U10")
+        tall = ascii.read(logfile_all, format="ecsv")
+    elif legacy_all.is_file():
+        tall = ascii.read(legacy_all, format="rst")
+        # repair the dtypes RST cannot preserve (all-blank string columns come
+        # back as int); size to the data rather than a fixed, truncating width
+        for col in (
+            "filename",
+            "object",
+            "filter",
+            "pierside",
+            "readoutm",
+            "number",
+            "name",
+        ):
+            if col in tall.colnames:
+                tall[col] = tall[col].astype(str)
+    if tall is not None:
         tall = vstack([tall, t])
         tall = unique(tall, keys=("filename", "jd_obs"), keep="last")
         tall.sort("jd_obs")
-        tall.write(logfile_all, format="ascii.rst", overwrite=True, comment=False)
+        tall.write(logfile_all, format="ascii.ecsv", overwrite=True)
     else:
-        t.write(logfile_all, format="ascii.rst", overwrite=True, comment=False)
+        t.write(logfile_all, format="ascii.ecsv", overwrite=True)
 
     return t, logfile, obsparam, date
 
@@ -235,7 +270,11 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-if __name__ == "__main__":
+def cli():
+    # harmless per-file datfix/unitfix notices would otherwise flood the console
+    # (set at the entry point, not at import, to keep library use side-effect-free)
+    warnings.simplefilter("ignore", FITSFixedWarning)
+
     # command line arguments
     parser = argparse.ArgumentParser(
         description="Create a log of images before calibration"
@@ -257,10 +296,8 @@ if __name__ == "__main__":
     verbose = args.verbose
     telescopes_path = args.telescopes
 
-    #
-    # --- SCRIPT CODE ---------------------------------------------------------
-    #
+    fits_log(dir_data, verbose=verbose, telescopes_path=telescopes_path)
 
-    t, logfile, obsparam, date = fits_log(
-        dir_data, verbose=verbose, telescopes_path=telescopes_path
-    )
+
+if __name__ == "__main__":
+    cli()
