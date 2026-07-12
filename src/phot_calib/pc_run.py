@@ -15,7 +15,7 @@ import argparse
 
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from tqdm.auto import tqdm
 import numpy as np
@@ -25,8 +25,6 @@ from astropy.table import Table, unique
 from astropy.time import Time
 from astropy import units as u
 from astropy.wcs import WCS
-import warnings
-from astropy.wcs import FITSFixedWarning
 
 # eloy
 from eloy import calibration, viz
@@ -37,6 +35,7 @@ import imageio.v2 as imageio
 import io
 
 # pipeline-specific imports
+from phot_calib import logs
 from phot_calib.fits_trim import fits_trim
 from phot_calib.fits_log import fits_log
 from phot_calib.fits_platesolve import fits_platesolve
@@ -66,65 +65,15 @@ MAX_MASTER_AGE_DAYS = 14
 #
 
 
-class TqdmLoggingHandler(logging.Handler):
-    """Logging handler that routes records through ``tqdm.write`` so console
-    output does not clash with active tqdm progress bars."""
-
-    def emit(self, record):
-        try:
-            tqdm.write(self.format(record))
-            self.flush()
-        except Exception:
-            self.handleError(record)
-
-
 def setup_logger(log_dir: Path, name: str = "phot_calib"):
+    """Configure the package logger for one run (thin wrapper over ``logs.setup``).
+
+    Kept for backward compatibility; the logging mechanics (owned-handler
+    setup/teardown, tqdm-aware console, dependency-warning suppression) live in
+    ``phot_calib.logs`` so they are shared with the rest of the suite. Writes a
+    timestamped file under ``log_dir`` and shows INFO on the console.
     """
-    Configure the package logger to log to both console and a timestamped file.
-
-    Handlers are attached to the ``phot_calib`` package logger so that messages
-    emitted by any submodule (fits_log, fits_trim, fits_platesolve, ...) through
-    ``logging.getLogger(__name__)`` propagate up and land in the same log file.
-    """
-    # harmless per-file datfix/unitfix notices would otherwise flood the console;
-    # set here (a run entry point) rather than at import so importing the package
-    # as a library leaves global warning state untouched.
-    warnings.simplefilter("ignore", FITSFixedWarning)
-
-    pkg_logger = logging.getLogger(name)
-    pkg_logger.setLevel(logging.INFO)
-
-    # Remove existing handlers (avoid duplicates across nights / repeated calls)
-    for h in pkg_logger.handlers[:]:
-        pkg_logger.removeHandler(h)
-        h.close()
-
-    # Create log directory if needed
-    log_dir.mkdir(parents=True, exist_ok=True)
-
-    # Build timestamped filename (seconds precision is enough)
-    timestamp = datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
-    logfile = log_dir / f"{timestamp}.log"
-
-    # Handlers: file (plain) + console (tqdm-aware)
-    file_handler = logging.FileHandler(logfile)
-    console_handler = TqdmLoggingHandler()
-
-    file_handler.setLevel(logging.INFO)
-    console_handler.setLevel(logging.INFO)
-
-    # Formatter
-    formatter = logging.Formatter("%(asctime)s - %(levelname)s: %(message)s")
-    file_handler.setFormatter(formatter)
-    console_handler.setFormatter(formatter)
-
-    # Attach handlers
-    pkg_logger.addHandler(file_handler)
-    pkg_logger.addHandler(console_handler)
-
-    pkg_logger.info(f"Logging started -> {logfile}")
-
-    return pkg_logger
+    return logs.setup(log_dir, verbosity=1)
 
 
 def edit_header(header, n=None, mbias_file=None, mdark_file=None, mflat_file=None):
