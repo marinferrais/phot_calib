@@ -25,10 +25,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 # Image vizualization
-from phot_calib.image_scaling import z_scale
+from eloy.viz import z_scale
 
 # module logger; captured by the "phot_calib" package logger from the pipeline.
-logger = logging.getLogger(__name__)
+# Use the package-qualified name when run as a script so records still reach
+# the pipeline's handlers.
+logger = logging.getLogger(
+    "phot_calib.fits_trim" if __name__ == "__main__" else __name__
+)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -93,6 +97,11 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False, outdir=
             trim[(2 * i) + 1] = data.shape[i - 1] + trim[(2 * i) + 1] + 1
     trim_ds = f"[{trim[0] + 1}:{trim[1] - 1},{trim[2] + 1}:{trim[3] - 1}]"
     header["TRIMDS"] = f"Trim data section is {trim_ds}"
+    # shift the WCS reference pixel so a pre-existing WCS stays valid
+    if "CRPIX1" in header:
+        header["CRPIX1"] = header["CRPIX1"] - trim[0]
+    if "CRPIX2" in header:
+        header["CRPIX2"] = header["CRPIX2"] - trim[2]
     if outdir is not None:
         header["OLDNAME"] = str(file)
         outdir = Path(outdir)
@@ -113,7 +122,7 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False, outdir=
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-if __name__ == "__main__":
+def cli():
     # command line arguments
     parser = argparse.ArgumentParser(description="Trim fits images")
 
@@ -138,9 +147,6 @@ if __name__ == "__main__":
     verbose = args.verbose
     display = args.display
 
-    #
-    # --- SCRIPT CODE ---------------------------------------------------------
-    #
     if ("*" in filenames[0]) or ("?" in filenames[0]):
         from glob import glob
 
@@ -148,7 +154,11 @@ if __name__ == "__main__":
 
     if len(filenames) == 0:
         print("No file found with the given pattern")
-        exit(1)
+        raise SystemExit(1)
 
     for file in filenames:
         fits_trim(file, trim, overwrite=overwrite, verbose=verbose, display=display)
+
+
+if __name__ == "__main__":
+    cli()
