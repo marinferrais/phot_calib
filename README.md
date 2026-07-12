@@ -39,7 +39,7 @@ for the format — and point the pipeline at it, in this order of precedence:
 
 ```bash
 pc_run --telescopes /path/to/telescopes.toml listraw.txt   # explicit
-export PHOT_CALIB_TELESCOPES=/path/to/telescopes.toml       # environment variable
+export PHOT_CALIB_TELESCOPES=/path/to/telescopes.toml      # environment variable
 # or place it at the default location:
 #   ~/.config/phot_calib/telescopes.toml
 ```
@@ -47,7 +47,7 @@ export PHOT_CALIB_TELESCOPES=/path/to/telescopes.toml       # environment variab
 Because your telescopes live in your own file (not in the tracked source), they
 are never lost or conflicted on `git pull`.
 
-1. Raw data structure example for a telescope named myobservatory (MO):
+1. Structure you raw data. Here is an example for a telescope named myobservatory (MO):
 ```text
 myobservatory/
 ├── dataraw
@@ -59,7 +59,7 @@ myobservatory/
 └── datacalib
 ```
 
-2. listraw.txt contains the dates to process (lines starting with # are ignored):
+2. Choose the nights to process by adding the corresponding folder name to listraw.txt. It contains the dates to process (lines starting with # are ignored):
 
 ```text
 2026-03-04
@@ -68,23 +68,33 @@ myobservatory/
 #2026-03-09
 ```
 
-3. Run the pipeline (change <path_to> to where phot_calib is installed):
+3. Run the pipeline with the `pc_run` command installed by the package
+(change <path_to> to where phot_calib is cloned):
 ```bash
-uv run --project <path_to>/phot_calib <path_to>/phot_calib/src/phot_calib/pc_run.py listraw.txt
+uv run --project <path_to>/phot_calib pc_run listraw.txt
 ```
 
-or, on linux, add this to your .bashrc (change <path_to> to where phot_calib is installed):
-```text
-export PATH=$PATH:<path_to>/src/phot_calib
-export PYTHONPATH="${PYTHONPATH}:<path_to>/src/phot_calib"
-alias pc_run='uv run --project <path_to>/phot_calib/ pc_run.py'
-```
-and run with:
+To make the commands available everywhere without `uv run --project`, install
+the package as a uv tool:
 ```bash
+uv tool install <path_to>/phot_calib
 pc_run listraw.txt
 ```
 
-The directory will then look like that:
+If one night fails, the error is logged and the remaining nights are still
+processed; a summary of failed nights is printed at the end.
+
+The helper tools are installed alongside the pipeline (all accept `--help`):
+```text
+pc_log <dir>              Write the FITS log of a directory
+pc_trim -t <trim> <files> Trim the overscan sections of FITS images
+pc_platesolve <files>     Plate-solve FITS images
+```
+
+The calibrated data are put in a sibling `datacalib/<night>` directory. Within
+each night, the calibrated science frames are grouped into one subfolder per
+target and filter, named `<target>_<abbrv>_<date>_<filter>`; the master
+calibration frames stay in the night root:
 ```text
 myobservatory/
 ├── dataraw
@@ -93,15 +103,26 @@ myobservatory/
 │   ├── 2026-03-07
 │   ├── 2026-03-09
 │   ├── listraw.txt
-│   └── MO_2026.log
+│   └── MO_2026.ecsv
 └── datacalib
     ├── 2026-03-04
+    │   ├── 466_MO_2026-03-04_R/     # calibrated frames, one folder
+    │   ├── 3063_MO_2026-03-04_R/    #   per target and filter
+    │   ├── mbias_B2.fits            # masters stay in the night root
+    │   ├── mdark_B2.fits
+    │   └── mflat_R_B2.fits
     ├── 2026-03-06
     ├── 2026-03-07
-    ├── MO_2026.log
-    └── MO_mcalibs.log
+    ├── MO_2026.ecsv
+    └── MO_mcalibs.ecsv
 ```
-The calibrated are in datacalib and where dataraw/MO_2026.log are logs of the raw data, datacalib/MO_2026.log the logs of the calibrated data, and datacalib/MO_mcalibs.log the logs of the master calibration frames.
+The target part of the folder name follows the observed object, resolved via
+[rocks](https://github.com/maxmahlke/rocks): numbered minor planets use their
+number (`00466` → `466`), unnumbered ones their provisional designation without
+the space (`1997 NC1` → `1997NC1`), and comets their designation (`0010P` →
+`10P`). Unresolved targets (e.g. GRBs) keep their raw `OBJECT` value.
+
+dataraw/MO_2026.ecsv are logs of the raw data, datacalib/MO_2026.ecsv the logs of the calibrated data for that year, and datacalib/MO_mcalibs.ecsv the logs of the master calibration frames. These machine-read logs use the plain-text [ECSV](https://docs.astropy.org/en/stable/io/ascii/ecsv.html) format so column types survive re-reading; legacy `.log` versions from older pipeline runs are picked up and migrated automatically. Alongside the raw `object` column, the logs carry rocks-resolved `number` and `name` columns for science frames (blank for calibration frames and unresolved targets). Each night also has its own human-readable log file and a .mp4 video of the calibrated images.
 
 The raw data in `dataraw` is never modified. If the telescope defines an overscan
 trim, the overscan-trimmed copies are written to a sibling `datatrim/<night>`
@@ -110,10 +131,46 @@ reclaim space.
 
 Options:
 ```text
-  -d, --display       Display cablibration master frames
+  -d, --display       Display calibration master frames
   -ps, --plate_solve  Enable plate-solving of calibrated images
   -sm, --safe_mode    Recompute the pixel scale, image center and update gaia catalog for each images during plate-solving (safer but slower)
   -n, --nstars        Number of catalog stars to use for plate-solving (default: 15)
+  --threshold         Star-detection threshold used during plate-solving (default: 20)
+  --solver            Plate-solving backend: twirl (default) or astrometry (see below)
+  --astrometry-cache  Directory for astrometry.net index files
   -i, --interactive   Prompt to inspect/skip frames with an unreliable WCS during plate-solving (default: skip them automatically)
   -t, --telescopes    Path to a user telescope TOML config (see "Add your telescope settings" above)
+  --nmin              Minimum number of frames required to build a master (default: 5)
+  --max-master-age    Warn when a reused master is older than this many days (default: 14)
+  --no-video          Skip making the MP4 of the calibrated images
+  --fps               Frames per second of the calibrated-images video (default: 5)
 ```
+
+### Plate-solving backends
+
+When a frame already carries an approximate WCS from the acquisition software
+(as most telescope control programs write), plate-solving starts from it and
+refines it against Gaia directly — no blind solve needed, which also rescues
+crowded fields. The backends below are only used for frames without a usable
+prior.
+
+The default `twirl` backend needs no extra dependencies and is excellent on
+sparse fields, but it can fail on dense or heavily-saturated fields (crowded
+star fields, bright-moon nights). For those, an optional **astrometry.net**
+backend is far more robust — it is constrained by the known pixel scale and
+header pointing, and handles saturated bright stars gracefully.
+
+It relies on the [`astrometry`](https://pypi.org/project/astrometry/) package,
+which builds a C engine and therefore **only installs on Linux and macOS** (not
+Windows — use WSL there). Install the extra and select it:
+
+```bash
+uv sync --extra astrometry
+pc_run -ps --solver astrometry listraw.txt
+```
+
+On first use it downloads the astrometry.net index files matching your field
+size into `~/.cache/phot_calib/astrometry` (override with `--astrometry-cache`).
+Because a night's frames share one pointing, the pipeline blind-solves the first
+frame and propagates that solution to the rest, so astrometry.net is only
+invoked a handful of times per night.
