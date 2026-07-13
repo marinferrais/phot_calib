@@ -7,9 +7,11 @@ regression harness that makes restructuring provably behaviour-preserving
 a user registry override, rocks is disabled, plate-solving and video are off.
 """
 
+import json
+
 import numpy as np
 import pytest
-from astropy.io import fits
+from astropy.io import ascii, fits
 
 from phot_calib import cli, logs, naming, registry
 
@@ -142,6 +144,50 @@ def test_full_night_then_master_reuse(synthetic_obs):
     mcalibs = root / "obs" / "datacalib" / "SY_mcalibs.ecsv"
     assert "20260304/mbias_B1.fits" in mcalibs.read_text()
     assert (root / "obs" / "dataraw" / "SY_2026.ecsv").is_file()
+
+    # --- manifest: every stage recorded as done ----------------------------
+    manifest_path = calib1 / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["observatory"] == "SY"
+    for stage in ("ingest", "trim", "masters", "calibrate", "report"):
+        assert manifest["stages"][stage]["status"] == "done"
+    assert "platesolve" not in manifest["stages"]  # not requested
+    assert manifest["stages"]["calibrate"]["groups"][0]["n_frames"] == 3
+
+    # --- night table: per-frame products, portable relative paths ----------
+    tprod = ascii.read(calib1 / "SY_2026-03-04.ecsv", format="ecsv")
+    if hasattr(tprod["file_calib"], "filled"):  # empty strings read back masked
+        tprod["file_calib"] = tprod["file_calib"].filled("")
+    light_rows = tprod[tprod["type"] == "LIGHT"]
+    assert str(light_rows["filename"][0]).startswith("dataraw/20260304/")
+    assert str(light_rows["file_trimmed"][0]).startswith("datatrim/20260304/")
+    assert str(light_rows["file_calib"][0]).startswith(
+        "datacalib/20260304/TestField_SY_2026-03-04_R/"
+    )
+    # calibration frames were not calibrated -> empty file_calib
+    bias_rows = tprod[tprod["type"] == "BIAS"]
+    assert str(bias_rows["file_calib"][0]).strip() == ""
+
+    # --- re-run: the fresh manifest short-circuits the night ---------------
+    stamp_before = manifest["updated"]
+    assert cli.main(["run", "--no-video", "-t", str(obs_toml), str(night1)]) == 0
+    manifest2 = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest2["updated"] == stamp_before  # nothing re-ran
+
+    # --- pc status reads the manifest (from the dataraw night dir too) -----
+    assert cli.main(["status", str(night1)]) == 0
+
+    # --- --from report: masters and calibrate skipped, products reused -----
+    assert (
+        cli.main(
+            ["run", "--no-video", "--from", "report", "-t", str(obs_toml), str(night1)]
+        )
+        == 0
+    )
+    manifest3 = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest3["stages"]["masters"]["status"] == "skipped"
+    assert manifest3["stages"]["calibrate"]["status"] == "skipped"
+    assert manifest3["stages"]["report"]["status"] == "done"
 
     # --- night 2: lights only; masters must be reused from night 1 ---------
     night2 = root / "obs" / "dataraw" / "20260305"

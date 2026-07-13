@@ -104,6 +104,22 @@ command line with `--set section.key=value` (repeatable), e.g.:
 pc run --set platesolve.solver=astrometry --set masters.nmin=7 listraw.txt
 ```
 
+Every run writes a machine-readable `manifest.json` into `datacalib/<night>`
+(per-stage status, duration, metrics and warnings) next to a per-frame night
+table `<ABBRV>_<date>.ecsv` (raw `filename`, `file_trimmed`, `file_calib` for
+every frame) and, when plate-solving ran, a `platesolve.ecsv` QC table (per
+frame: solved, method, RMS, matched stars, reason). `pc status <night_dir>`
+pretty-prints the manifest. On a re-run, a night whose manifest is complete
+under the same settings is skipped; `--force` redoes it, and
+`--from masters|calibrate|platesolve|report` restarts at a stage, reusing the
+earlier products from disk:
+```bash
+pc run listraw.txt                      # second invocation: skips fresh nights
+pc run --force listraw.txt              # redo everything
+pc run --from report <night_dir>        # only rebuild the log/video
+pc status <night_dir>                   # what happened, per stage
+```
+
 The helper tools are installed alongside the pipeline (all accept `--help`):
 ```text
 pc_log <dir>              Write the FITS log of a directory

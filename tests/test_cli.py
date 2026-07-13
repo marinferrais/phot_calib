@@ -120,6 +120,24 @@ def test_init_config_writes_template_and_refuses_overwrite(
     assert "refusing to overwrite" in capsys.readouterr().err
 
 
+def test_run_passes_force_and_from_stage(tmp_path, capture_run):
+    night = tmp_path / "n"
+    night.mkdir()
+
+    assert cli.main(["run", "--force", "--from", "calibrate", str(night)]) == 0
+
+    _, kwargs = capture_run[0]
+    assert kwargs["force"] is True
+    assert kwargs["from_stage"] == "calibrate"
+
+
+def test_status_without_manifest_exits_2(tmp_path, capsys):
+    night = tmp_path / "n"
+    night.mkdir()
+    assert cli.main(["status", str(night)]) == 2
+    assert "no manifest" in capsys.readouterr().err
+
+
 def test_delegates_to_standalone_tools(monkeypatch):
     from phot_calib import fits_trim
 
