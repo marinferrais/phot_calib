@@ -684,6 +684,7 @@ def main(
     plate_solve=False,
     safe_mode=False,
     nstars=15,
+    ncatalog=30,
     threshold=20,
     interactive=False,
     telescopes_path=None,
@@ -693,6 +694,7 @@ def main(
     fps=5,
     solver="twirl",
     astrometry_cache=None,
+    verbosity=1,
 ):
     """Process one night: log, trim, build masters, calibrate, video.
 
@@ -700,6 +702,8 @@ def main(
     ----------
     dir_dataraw : pathlib.Path, required
         Night directory, expected at ``<observatory>/dataraw/<night>``.
+    ncatalog : int, optional
+        Brightest catalog stars used for the twirl blind solve.
     nmin : int, optional
         Minimum number of frames required to build a master frame.
     max_master_age : float, optional
@@ -708,6 +712,8 @@ def main(
         Make the MP4 of the calibrated science frames.
     fps : int, optional
         Frames per second of the video.
+    verbosity : int, optional
+        Console verbosity (1 = INFO, the historical behaviour; 2+ = DEBUG).
     """
     t0 = time.monotonic()
     # guard the expected layout; a mislaid path would otherwise silently
@@ -722,7 +728,7 @@ def main(
 
     # start logs; run logs go next to the calibrated data so the raw data
     # directory stays pristine
-    logger = setup_logger(dir_datacalib)
+    logger = logs.setup(dir_datacalib, verbosity=verbosity)
 
     # make logs of the raw data and get the telescope specific params dict
     traw, logfile_raw, obsparam, date_obs = fits_log(
@@ -828,6 +834,7 @@ def main(
             fits_platesolve(
                 files,
                 nstars=nstars,
+                ncatalog=ncatalog,
                 threshold=threshold,
                 solver=solver,
                 astrometry_cache=astrometry_cache,
@@ -898,10 +905,27 @@ def run_nights(dir_dataraw_list, **kwargs):
     return failed
 
 
+def read_listraw(listraw):
+    """Night directories listed in a listraw file, resolved relative to it.
+
+    One folder name per line; blank lines and lines starting with ``#`` are
+    ignored.
+    """
+    listraw = Path(listraw).resolve()
+    dir_dataraw_list = []
+    with open(listraw, "r") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            dir_dataraw_list.append(listraw.parent / line)
+    return dir_dataraw_list
+
+
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-def cli():
+def cli(argv=None):
     # command line arguments
     parser = argparse.ArgumentParser(
         description="Calibration of astronomical images pipeline"
@@ -930,6 +954,13 @@ def cli():
     )
     parser.add_argument(
         "-n", "--nstars", help="Number of catalog stars to use", type=int, default=15
+    )
+    parser.add_argument(
+        "--ncatalog",
+        help="Number of brightest catalog stars used for the twirl blind solve "
+        "(default: 30)",
+        type=int,
+        default=30,
     )
     parser.add_argument(
         "--threshold",
@@ -991,37 +1022,20 @@ def cli():
         default=None,
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    listraw = Path(args.listraw).resolve()
-    display = args.display
-    plate_solve = args.plate_solve
-    safe_mode = args.safe_mode
-    nstars = args.nstars
-    interactive = args.interactive
-    telescopes_path = args.telescopes
-
-    #
-    # --- SCRIPT CODE ---------------------------------------------------------
-    #
-
-    dir_dataraw_list = []
-    with open(listraw, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            dir_dataraw_list.append(listraw.parent / line)
+    dir_dataraw_list = read_listraw(args.listraw)
 
     failed = run_nights(
         dir_dataraw_list,
-        display=display,
-        plate_solve=plate_solve,
-        safe_mode=safe_mode,
-        nstars=nstars,
+        display=args.display,
+        plate_solve=args.plate_solve,
+        safe_mode=args.safe_mode,
+        nstars=args.nstars,
+        ncatalog=args.ncatalog,
         threshold=args.threshold,
-        interactive=interactive,
-        telescopes_path=telescopes_path,
+        interactive=args.interactive,
+        telescopes_path=args.telescopes,
         nmin=args.nmin,
         max_master_age=args.max_master_age,
         video=not args.no_video,

@@ -675,7 +675,7 @@ def fits_platesolve(
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-def cli():
+def cli(argv=None):
     # command line arguments
     parser = argparse.ArgumentParser(
         description="Plate-solve fits images",
@@ -741,7 +741,7 @@ def cli():
         default=None,
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     filenames = sorted(args.filenames)
     nstars = args.nstars

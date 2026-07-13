@@ -15,6 +15,7 @@ __version__ = "0.1.0"
 
 # name -> module holding it; resolved on first attribute access
 _LAZY = {
+    "Config": ".config",
     "fits_log": ".fits_log",
     "fits_trim": ".fits_trim",
     "fits_platesolve": ".fits_platesolve",
