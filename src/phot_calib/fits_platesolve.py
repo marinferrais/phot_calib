@@ -154,10 +154,17 @@ def fits_platesolve(
         Blind-solve backend.
     astrometry_cache : str or pathlib.Path, optional
         Directory for astrometry.net index files (default: DEFAULT_ASTROMETRY_CACHE).
+
+    Returns
+    -------
+    list of dict
+        One QC record per attempted frame — ``file, solved, method, solver,
+        rms_arcsec, n_matches, n_detected, reason`` — for the night's
+        ``platesolve.ecsv`` table (DESIGN.md §4.5).
     """
     if len(filenames) == 0:
         print("No files to plate-solve")
-        return
+        return []
     elif verbose:
         print(f"Starting plate-solving for {len(filenames)} images ...")
 
@@ -205,6 +212,22 @@ def fits_platesolve(
 
     reference_wcs = None  # freshest accepted solution, propagated to the next frame
     n_blind = n_refined = n_skipped = 0
+    qc_rows = []
+
+    def qc(file, n_detected, solved=False, method="", rms=None, n_matches=0, reason=""):
+        qc_rows.append(
+            {
+                "file": str(file),
+                "solved": bool(solved),
+                "method": method,
+                "solver": solver,
+                "rms_arcsec": float(rms) if rms is not None else float("nan"),
+                "n_matches": int(n_matches),
+                "n_detected": int(n_detected),
+                "reason": reason,
+            }
+        )
+
     for file in tqdm(filenames, desc="Plate-solving ..."):
         if verbose:
             tqdm.write(f"Plate-solving {file} ...")
@@ -228,6 +251,7 @@ def fits_platesolve(
                 logger.warning(
                     f"Too few sources detected in {file} ({len(coords)}): skipping"
                 )
+                qc(file, len(coords), reason=f"only {len(coords)} sources detected")
                 n_skipped += 1
                 continue
 
@@ -256,6 +280,7 @@ def fits_platesolve(
                 wcs = blind(coords, center, pixel_scale, diagonal, file)
                 if wcs is None:
                     logger.warning(f"Plate-solving failed for {file}")
+                    qc(file, len(coords), reason="blind solve failed")
                     n_skipped += 1
                     continue
 
@@ -294,6 +319,14 @@ def fits_platesolve(
                         raise RuntimeError(f"Plate-solving aborted by user at {file}")
                 # unattended (or user chose to skip): drop the frame, leave WCS unwritten
                 logger.warning(f"Skipping {file} — WCS not written")
+                qc(
+                    file,
+                    len(coords),
+                    method="refined" if refined else "blind",
+                    rms=rms_total,
+                    n_matches=n_matches,
+                    reason=reason,
+                )
                 n_skipped += 1
                 continue
 
@@ -319,6 +352,14 @@ def fits_platesolve(
             )
             hdul.flush()  # write changes to disk
             reference_wcs = wcs
+            qc(
+                file,
+                len(coords),
+                solved=True,
+                method="refined" if refined else "blind",
+                rms=rms_total,
+                n_matches=n_matches,
+            )
             if refined:
                 n_refined += 1
             else:
@@ -331,6 +372,7 @@ def fits_platesolve(
         f"Plate-solving: {n_blind} blind-solved, {n_refined} refined from prior, "
         f"{n_skipped} skipped"
     )
+    return qc_rows
 
 
 #

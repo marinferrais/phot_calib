@@ -22,10 +22,12 @@ from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
-from astropy.io import fits
+from astropy.io import ascii, fits
+from astropy.table import Table
 
 # pipeline-specific imports
 from phot_calib import logs
+from phot_calib.manifest import MANIFEST_NAME, Manifest, run_hash
 from phot_calib.fits_log import fits_log
 from phot_calib.fits_platesolve import fits_platesolve
 from phot_calib.fits_trim import fits_trim
@@ -67,6 +69,35 @@ def setup_logger(log_dir: Path, name: str = "phot_calib"):
     return logs.setup(log_dir, verbosity=1)
 
 
+# Stages `--from` can start at; ingest and trim always re-run (they are cheap
+# and rebuild the in-memory state the later stages need).
+RESUMABLE_STAGES = ("masters", "calibrate", "platesolve", "report")
+
+
+def _reload_calibrated(tprod_path):
+    """Rebuild the per-group calibrated-file lists from a previous run's night
+    table (its ``file_calib`` column), or None when no usable table exists."""
+    tprod_path = Path(tprod_path)
+    if not tprod_path.is_file():
+        return None
+    t = ascii.read(tprod_path, format="ecsv")
+    if "file_calib" not in t.colnames:
+        return None
+    col = t["file_calib"]
+    if hasattr(col, "filled"):  # ECSV reads empty strings back as masked
+        col = col.filled("")
+    root = tprod_path.parents[2]  # <obs>/datacalib/<night>/<table> -> <obs>
+    groups = {}
+    for entry in col:
+        entry = str(entry).strip()
+        if not entry:
+            continue
+        path = Path(_absolutize_paths([entry], root)[0])
+        if path.is_file():
+            groups.setdefault(path.parent, []).append(path)
+    return [sorted(files) for _, files in sorted(groups.items())]
+
+
 def main(
     dir_dataraw,
     display=False,
@@ -84,8 +115,14 @@ def main(
     solver="twirl",
     astrometry_cache=None,
     verbosity=1,
+    force=False,
+    from_stage=None,
 ):
     """Process one night: log, trim, build masters, calibrate, video.
+
+    Every stage is recorded in ``datacalib/<night>/manifest.json`` (status,
+    duration, metrics, warnings); a night whose manifest is already ``done``
+    under the same configuration is skipped unless ``force``.
 
     Parameters
     ----------
@@ -103,8 +140,24 @@ def main(
         Frames per second of the video.
     verbosity : int, optional
         Console verbosity (1 = INFO, the historical behaviour; 2+ = DEBUG).
+    force : bool, optional
+        Re-run even when the manifest says the night is up to date.
+    from_stage : {"masters", "calibrate", "platesolve", "report"}, optional
+        Skip the expensive stages before this one, reusing their products
+        from disk (ingest and trim always run; they are cheap and rebuild
+        the in-memory state).
     """
     t0 = time.monotonic()
+    if from_stage is not None and from_stage not in RESUMABLE_STAGES:
+        raise ValueError(
+            f"from_stage must be one of {RESUMABLE_STAGES}, got {from_stage!r}"
+        )
+
+    def skipped_by_from(stage):
+        return from_stage is not None and RESUMABLE_STAGES.index(
+            stage
+        ) < RESUMABLE_STAGES.index(from_stage)
+
     # guard the expected layout; a mislaid path would otherwise silently
     # create datacalib/datatrim trees somewhere surprising
     if dir_dataraw.parent.name != "dataraw":
@@ -119,151 +172,286 @@ def main(
     # directory stays pristine
     logger = logs.setup(dir_datacalib, verbosity=verbosity)
 
-    # make logs of the raw data and get the telescope specific params dict
-    traw, logfile_raw, obsparam, date_obs = fits_log(
-        dir_dataraw, telescopes_path=telescopes_path
+    # hash of the pipeline-affecting knobs: a re-run with different settings
+    # is never mistaken for an up-to-date night
+    cfg_hash = run_hash(
+        dict(
+            plate_solve=plate_solve,
+            safe_mode=safe_mode,
+            nstars=nstars,
+            ncatalog=ncatalog,
+            threshold=threshold,
+            nmin=nmin,
+            max_master_age=max_master_age,
+            video=video,
+            fps=fps,
+            solver=solver,
+            astrometry_cache=astrometry_cache,
+            telescopes=str(telescopes_path),
+        )
     )
-    files = traw["filename"]  # list of file names
-    logger.info(f"Processing data in {dir_dataraw}")
-    logger.info(f"Raw data logged in {logfile_raw}")
-    logger.info(f"Date of observation: {date_obs}")
-    logger.info(f"Observatory: {obsparam['observatory_name']}")
-    logger.info(f"Telescope: {obsparam['telescope']}")
-    logger.info(f"Instrument: {obsparam['instrument']}")
-    logger.info(f"Found {len(files)} fits files in {dir_dataraw}")
+    stages_wanted = ["ingest", "trim", "masters", "calibrate"]
+    if plate_solve:
+        stages_wanted.append("platesolve")
+    stages_wanted.append("report")
 
-    # one summary line per binning, with per-filter counts for FLAT/LIGHT,
-    # e.g. "Files B2: BIAS 11 | DARK 11 | FLAT 32 (I 16, R 16) | LIGHT 214 (R 214)"
-    for binning in sorted(set(traw["bin"])):
-        traw_b = traw[traw["bin"] == binning]
-        parts = []
-        for typ in ("BIAS", "DARK", "FLAT", "LIGHT"):
-            traw_bt = traw_b[traw_b["type"] == typ]
-            part = f"{typ} {len(traw_bt)}"
-            if typ in ("FLAT", "LIGHT") and len(traw_bt) > 0:
-                per_filter = ", ".join(
-                    f"{flt} {np.count_nonzero(traw_bt['filter'] == flt)}"
-                    for flt in sorted(set(traw_bt["filter"]))
-                )
-                part = f"{part} ({per_filter})"
-            parts.append(part)
-        logger.info(f"Files B{binning}: " + " | ".join(parts))
+    manifest_path = dir_datacalib / MANIFEST_NAME
+    previous = Manifest.load(manifest_path)
+    if not force and from_stage is None and previous.is_fresh(cfg_hash, stages_wanted):
+        logger.info(
+            f"Night {dir_dataraw.name} is up to date ({manifest_path}); "
+            "use --force to redo"
+        )
+        return
+    manifest = Manifest(manifest_path, night=dir_dataraw.name, config_hash=cfg_hash)
 
-    # trim images: raw data is left untouched; trimmed copies go to a sibling
-    # datatrim/<night> dir and the in-memory paths are updated to point there.
-    # The column must hold Python objects first: it is sized to the longest raw
-    # path, and the (longer) datatrim paths would be silently truncated on
-    # assignment into a fixed-width string column.
-    traw["filename"] = traw["filename"].astype(object)
-    dir_datatrim = dir_dataraw.parent.parent / "datatrim" / dir_dataraw.name
-    for binning in set(traw["bin"]):
-        trim_key = f"trimB{binning}"
-        if trim_key not in obsparam.keys():
-            continue
-        trim = obsparam[trim_key]
-        for i in np.where(traw["bin"] == binning)[0]:
-            trimmed = fits_trim(traw["filename"][i], trim, outdir=dir_datatrim)
-            traw["filename"][i] = str(trimmed)
-            # keep image sizes in sync for shape-aware master matching
-            hdr = fits.getheader(trimmed)
-            traw["naxis1"][i] = hdr["NAXIS1"]
-            traw["naxis2"][i] = hdr["NAXIS2"]
-        logger.info(f"Files B{binning} trimmed by {trim} -> {dir_datatrim}")
+    # --- ingest: raw-data log + telescope parameters ---------------------
+    with manifest.stage("ingest") as rec:
+        traw, logfile_raw, obsparam, date_obs = fits_log(
+            dir_dataraw, telescopes_path=telescopes_path
+        )
+        manifest.data["observatory"] = obsparam["observatory_abbrv"]
+        logger.info(f"Processing data in {dir_dataraw}")
+        logger.info(f"Raw data logged in {logfile_raw}")
+        logger.info(f"Date of observation: {date_obs}")
+        logger.info(f"Observatory: {obsparam['observatory_name']}")
+        logger.info(f"Telescope: {obsparam['telescope']}")
+        logger.info(f"Instrument: {obsparam['instrument']}")
+        logger.info(f"Found {len(traw)} fits files in {dir_dataraw}")
+
+        # one summary line per binning, with per-filter counts for FLAT/LIGHT,
+        # e.g. "Files B2: BIAS 11 | DARK 11 | FLAT 32 (I 16, R 16) | LIGHT 214"
+        for binning in sorted(set(traw["bin"])):
+            traw_b = traw[traw["bin"] == binning]
+            parts = []
+            for typ in ("BIAS", "DARK", "FLAT", "LIGHT"):
+                traw_bt = traw_b[traw_b["type"] == typ]
+                part = f"{typ} {len(traw_bt)}"
+                if typ in ("FLAT", "LIGHT") and len(traw_bt) > 0:
+                    per_filter = ", ".join(
+                        f"{flt} {np.count_nonzero(traw_bt['filter'] == flt)}"
+                        for flt in sorted(set(traw_bt["filter"]))
+                    )
+                    part = f"{part} ({per_filter})"
+                parts.append(part)
+            logger.info(f"Files B{binning}: " + " | ".join(parts))
+        rec["metrics"] = {"n_files": len(traw)}
+
+    # --- trim: overscan copies; raw data is never modified ---------------
+    # traw keeps the raw filenames and gains a file_trimmed column (object
+    # dtype: a fixed-width string column would silently truncate the longer
+    # datatrim paths); the pixel stages work on the trimmed geometry.
+    with manifest.stage("trim") as rec:
+        traw["file_trimmed"] = traw["filename"].astype(object)
+        naxis1_work = np.asarray(traw["naxis1"]).copy()
+        naxis2_work = np.asarray(traw["naxis2"]).copy()
+        dir_datatrim = dir_dataraw.parent.parent / "datatrim" / dir_dataraw.name
+        n_trimmed = 0
+        for binning in set(traw["bin"]):
+            trim_key = f"trimB{binning}"
+            if trim_key not in obsparam.keys():
+                continue
+            trim = obsparam[trim_key]
+            for i in np.where(traw["bin"] == binning)[0]:
+                trimmed = fits_trim(traw["filename"][i], trim, outdir=dir_datatrim)
+                traw["file_trimmed"][i] = str(trimmed)
+                # keep image sizes in sync for shape-aware master matching
+                hdr = fits.getheader(trimmed)
+                naxis1_work[i] = hdr["NAXIS1"]
+                naxis2_work[i] = hdr["NAXIS2"]
+                n_trimmed += 1
+            logger.info(f"Files B{binning} trimmed by {trim} -> {dir_datatrim}")
+        rec["metrics"] = {"n_trimmed": n_trimmed}
+
+    # working table for the pixel stages: effective (trimmed) files + sizes
+    twork = traw.copy()
+    twork["filename"] = traw["file_trimmed"].astype(object)
+    twork["naxis1"] = naxis1_work
+    twork["naxis2"] = naxis2_work
 
     # get master calibs log file (a legacy .log is migrated on first use)
     logfile_mcalibs = f"{obsparam['observatory_abbrv']}_mcalibs.ecsv"
     logfile_mcalibs = dir_dataraw.parents[1] / "datacalib" / logfile_mcalibs
-    # make master frames
-    if len(traw[traw["type"] != "LIGHT"]) == 0:
-        logger.info("No calibration frame to process")
+
+    # --- masters ----------------------------------------------------------
+    if skipped_by_from("masters"):
+        logger.info(f"Skipping master calibrations (--from {from_stage})")
+        manifest.mark_skipped("masters", f"--from {from_stage}")
     else:
-        for binning in set(traw["bin"]):
-            traw_b = traw[traw["bin"] == binning]
-            logger.info(f"Building B{binning} master calibrations...")
-            make_mcalibs(
-                traw_b,
-                obsparam,
-                logfile_mcalibs,
-                dir_datacalib,
-                nmin=nmin,
-                display=display,
-                max_age_days=max_master_age,
-            )
-        logger.info(f"Master calibrations built and logged to {logfile_mcalibs}")
-
-    # calibration: one subfolder per target and filter, so calibrated frames
-    # are grouped as datacalib/<night>/<target>_<abbrv>_<date>_<filter>/
-    # (master frames stay in the datacalib/<night> root).
-    tsci = traw[traw["type"] == "LIGHT"]
-    files_calib_list = []
-    for binning in set(tsci["bin"]):
-        tsci_b = tsci[tsci["bin"] == binning]
-        for filter in set(tsci_b["filter"]):
-            tsci_bf = tsci_b[tsci_b["filter"] == filter]
-            for obj in set(tsci_bf["object"]):
-                tsci_bfo = tsci_bf[tsci_bf["object"] == obj]
-                target = target_dirname(obj)
-                subdir = dir_datacalib / (
-                    f"{target}_{obsparam['observatory_abbrv']}_{date_obs}_{filter}"
-                )
+        with manifest.stage("masters"):
+            if len(twork[twork["type"] != "LIGHT"]) == 0:
+                logger.info("No calibration frame to process")
+            else:
+                for binning in set(twork["bin"]):
+                    twork_b = twork[twork["bin"] == binning]
+                    logger.info(f"Building B{binning} master calibrations...")
+                    make_mcalibs(
+                        twork_b,
+                        obsparam,
+                        logfile_mcalibs,
+                        dir_datacalib,
+                        nmin=nmin,
+                        display=display,
+                        max_age_days=max_master_age,
+                    )
                 logger.info(
-                    f"Building calibrated images {target} {filter} - B{binning} "
-                    f"-> {subdir.name}"
+                    f"Master calibrations built and logged to {logfile_mcalibs}"
                 )
-                files_calib = calibration_sequence(
-                    tsci_bfo,
-                    obsparam,
-                    logfile_mcalibs,
-                    subdir,
-                    max_age_days=max_master_age,
-                )
-                files_calib_list.append(files_calib)
-    logger.info(f"Image calibration done in {dir_datacalib}")
 
-    # plate-solving
-    if plate_solve:
-        logger.info("Plate-solving calibrated images...")
-        for files in files_calib_list:
-            fits_platesolve(
-                files,
-                nstars=nstars,
-                ncatalog=ncatalog,
-                threshold=threshold,
-                solver=solver,
-                astrometry_cache=astrometry_cache,
-                safe_mode=safe_mode,
-                verbose=False,
-                display=False,
-                interactive=interactive,
-                telescopes_path=telescopes_path,
+    # --- calibrate: one subfolder per target and filter --------------------
+    # calibrated frames are grouped as
+    # datacalib/<night>/<target>_<abbrv>_<date>_<filter>/ (masters stay in the
+    # night root). The night table gains file_calib and is persisted as the
+    # machine-readable per-frame record of the run.
+    obs_root = dir_dataraw.parents[1]
+    tprod_path = dir_datacalib / f"{obsparam['observatory_abbrv']}_{date_obs}.ecsv"
+    traw["file_calib"] = np.array([""] * len(traw), dtype=object)
+    files_calib_list = []
+    reloaded = None
+    if skipped_by_from("calibrate"):
+        reloaded = _reload_calibrated(tprod_path)
+        if reloaded is None:
+            logger.warning(
+                f"--from {from_stage}: no previous night table at {tprod_path}; "
+                "running the calibrate stage anyway"
             )
-        logger.info("Plate-solving done")
-
-    # make logs of the calibrated data
-    try:
-        tcalib, logfile_sci, _, _ = fits_log(
-            dir_datacalib, telescopes_path=telescopes_path
+    if reloaded is not None:
+        files_calib_list = reloaded
+        logger.info(
+            f"Skipping calibration (--from {from_stage}): reusing "
+            f"{sum(len(fc) for fc in reloaded)} calibrated frames from {tprod_path}"
         )
-    except ValueError:
-        logger.warning(
-            f"No calibrated data found in {dir_datacalib}: "
-            "skipping calibrated data log and video"
-        )
-        tcalib = None
-    if tcalib is not None:
-        logger.info(f"Calibrated data logged in {logfile_sci}")
+        manifest.mark_skipped("calibrate", f"--from {from_stage}")
+    else:
+        with manifest.stage("calibrate") as rec:
+            rec["groups"] = []
+            sci_mask = np.asarray(twork["type"] == "LIGHT")
+            for binning in set(twork["bin"][sci_mask]):
+                bin_mask = sci_mask & (twork["bin"] == binning)
+                for filter in set(twork["filter"][bin_mask]):
+                    filt_mask = bin_mask & (twork["filter"] == filter)
+                    for obj in set(twork["object"][filt_mask]):
+                        sel = np.where(filt_mask & (twork["object"] == obj))[0]
+                        target = target_dirname(obj)
+                        subdir = dir_datacalib / (
+                            f"{target}_{obsparam['observatory_abbrv']}"
+                            f"_{date_obs}_{filter}"
+                        )
+                        logger.info(
+                            f"Building calibrated images {target} {filter} - "
+                            f"B{binning} -> {subdir.name}"
+                        )
+                        with logs.capture_warnings() as group_warnings:
+                            files_calib = calibration_sequence(
+                                twork[sel],
+                                obsparam,
+                                logfile_mcalibs,
+                                subdir,
+                                max_age_days=max_master_age,
+                            )
+                        files_calib_list.append(files_calib)
+                        for i, f in zip(sel, files_calib):
+                            traw["file_calib"][i] = str(f)
+                        rec["groups"].append(
+                            {
+                                "group": f"{target}/{filter}/B{binning}",
+                                "n_frames": len(files_calib),
+                                "skipped": None
+                                if files_calib
+                                else ("; ".join(group_warnings) or "no master set"),
+                            }
+                        )
+            rec["metrics"] = {
+                "n_frames": int(sum(len(fc) for fc in files_calib_list)),
+                "n_groups_ok": int(sum(1 for fc in files_calib_list if fc)),
+                "n_groups": len(files_calib_list),
+            }
+            logger.info(f"Image calibration done in {dir_datacalib}")
 
-        # make video of the calibrated science images (not the master frames,
-        # which live in the same directory)
-        tlights = tcalib[tcalib["type"] == "LIGHT"]
-        if not video:
-            logger.info("Video disabled (--no-video)")
-        elif len(tlights) == 0:
-            logger.warning("No calibrated science frame: skipping video")
-        else:
-            logger.info("Making video of calibrated images")
-            video_out = make_video(tlights, obsparam, date_obs, dir_datacalib, fps=fps)
-            logger.info(f"Video saved at {video_out}")
+        # persist the night table (paths relative to the observatory root so
+        # the tree stays portable; empty file_calib = frame not calibrated)
+        tprod = traw.copy()
+        for col in ("filename", "file_trimmed", "file_calib"):
+            tprod[col] = [
+                _relativize_paths([p], obs_root)[0] if str(p).strip() else ""
+                for p in tprod[col]
+            ]
+        tprod.write(tprod_path, format="ascii.ecsv", overwrite=True)
+        logger.info(f"Night table written to {tprod_path}")
+
+    # --- plate-solving ------------------------------------------------------
+    if plate_solve and skipped_by_from("platesolve"):
+        logger.info(f"Skipping plate-solving (--from {from_stage})")
+        manifest.mark_skipped("platesolve", f"--from {from_stage}")
+    elif plate_solve:
+        with manifest.stage("platesolve") as rec:
+            logger.info("Plate-solving calibrated images...")
+            qc_rows = []
+            for files in files_calib_list:
+                qc_rows += fits_platesolve(
+                    files,
+                    nstars=nstars,
+                    ncatalog=ncatalog,
+                    threshold=threshold,
+                    solver=solver,
+                    astrometry_cache=astrometry_cache,
+                    safe_mode=safe_mode,
+                    verbose=False,
+                    display=False,
+                    interactive=interactive,
+                    telescopes_path=telescopes_path,
+                )
+            if qc_rows:
+                tqc = Table(rows=qc_rows)
+                tqc.write(
+                    dir_datacalib / "platesolve.ecsv",
+                    format="ascii.ecsv",
+                    overwrite=True,
+                )
+            n_solved = sum(1 for r in qc_rows if r["solved"])
+            rec["metrics"] = {
+                "n_frames": len(qc_rows),
+                "n_solved": int(n_solved),
+                "n_refined": int(
+                    sum(1 for r in qc_rows if r["solved"] and r["method"] == "refined")
+                ),
+                "n_skipped": int(len(qc_rows) - n_solved),
+            }
+            logger.info(
+                f"Plate-solving done; per-frame QC in {dir_datacalib / 'platesolve.ecsv'}"
+            )
+
+    # --- report: calibrated-data log + night video --------------------------
+    with manifest.stage("report") as rec:
+        try:
+            tcalib, logfile_sci, _, _ = fits_log(
+                dir_datacalib, telescopes_path=telescopes_path
+            )
+        except ValueError:
+            logger.warning(
+                f"No calibrated data found in {dir_datacalib}: "
+                "skipping calibrated data log and video"
+            )
+            tcalib = None
+        video_made = False
+        if tcalib is not None:
+            logger.info(f"Calibrated data logged in {logfile_sci}")
+
+            # make video of the calibrated science images (not the master
+            # frames, which live in the same directory)
+            tlights = tcalib[tcalib["type"] == "LIGHT"]
+            if not video:
+                logger.info("Video disabled (--no-video)")
+            elif len(tlights) == 0:
+                logger.warning("No calibrated science frame: skipping video")
+            else:
+                logger.info("Making video of calibrated images")
+                video_out = make_video(
+                    tlights, obsparam, date_obs, dir_datacalib, fps=fps
+                )
+                logger.info(f"Video saved at {video_out}")
+                video_made = True
+        rec["metrics"] = {"video": video_made}
 
     # per-night summary
     n_frames = sum(len(fc) for fc in files_calib_list)

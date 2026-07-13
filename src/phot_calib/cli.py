@@ -24,6 +24,7 @@ from pathlib import Path
 
 from phot_calib import __version__, pc_run
 from phot_calib.config import TEMPLATE, Config
+from phot_calib.manifest import MANIFEST_NAME, Manifest
 
 DEFAULT_CONFIG_NAME = "pc_calib.toml"
 
@@ -50,6 +51,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.command == "init-config":
         return _init_config(args.path)
+    if args.command == "status":
+        return _status(args.night)
     return _run(args)
 
 
@@ -74,6 +77,11 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=DEFAULT_CONFIG_NAME,
         help=f"output file (default: {DEFAULT_CONFIG_NAME})",
+    )
+
+    p_status = sub.add_parser("status", help="print a night's manifest summary")
+    p_status.add_argument(
+        "night", help="night directory (the dataraw or datacalib one)"
     )
 
     p_run = sub.add_parser(
@@ -136,6 +144,19 @@ def _build_parser() -> argparse.ArgumentParser:
         default=0,
         help="DEBUG on the console (INFO is already shown by default)",
     )
+    p_run.add_argument(
+        "--force",
+        action="store_true",
+        help="re-run even when the manifest says a night is up to date",
+    )
+    p_run.add_argument(
+        "--from",
+        dest="from_stage",
+        choices=("masters", "calibrate", "platesolve", "report"),
+        default=None,
+        help="skip the expensive stages before this one, reusing their "
+        "products from disk (ingest and trim always run)",
+    )
     return parser
 
 
@@ -181,9 +202,28 @@ def _run(args) -> int:
         interactive=args.interactive,
         telescopes_path=args.telescopes,
         verbosity=1 + args.verbose,
+        force=args.force,
+        from_stage=args.from_stage,
         **cfg.run_kwargs(),
     )
     return 1 if failed else 0
+
+
+def _status(night) -> int:
+    """Print the manifest summary for one night (dataraw or datacalib dir)."""
+    night = Path(night).resolve()
+    candidates = [night / MANIFEST_NAME]
+    if night.parent.name == "dataraw":
+        candidates.append(
+            night.parent.parent / "datacalib" / night.name / MANIFEST_NAME
+        )
+    path = next((c for c in candidates if c.is_file()), None)
+    if path is None:
+        print(f"pc: no manifest found for {night}", file=sys.stderr)
+        return 2
+    for line in Manifest.load(path).summary_lines():
+        print(line)
+    return 0
 
 
 if __name__ == "__main__":
