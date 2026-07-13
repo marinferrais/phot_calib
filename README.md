@@ -86,7 +86,23 @@ pc_run listraw.txt
 ```
 
 If one night fails, the error is logged and the remaining nights are still
-processed; a summary of failed nights is printed at the end.
+processed; a summary of failed nights is printed at the end (and the command
+exits non-zero).
+
+The same pipeline is also available through the unified `pc` command, which
+adds an optional per-run TOML config (grammar shared with mophot):
+```text
+pc run listraw.txt          all listed nights
+pc run <night_dir>          a single night, no list file needed
+pc init-config              write a template pc_calib.toml
+pc log|trim|platesolve ...  the standalone tools
+```
+`pc run` reads a `pc_calib.toml` sitting next to the list file / night
+directory (or an explicit `-c FILE`), and any key can be overridden on the
+command line with `--set section.key=value` (repeatable), e.g.:
+```bash
+pc run --set platesolve.solver=astrometry --set masters.nmin=7 listraw.txt
+```
 
 The helper tools are installed alongside the pipeline (all accept `--help`):
 ```text
@@ -139,6 +155,7 @@ Options:
   -ps, --plate_solve  Enable plate-solving of calibrated images
   -sm, --safe_mode    Recompute the pixel scale, image center and update gaia catalog for each images during plate-solving (safer but slower)
   -n, --nstars        Number of catalog stars to use for plate-solving (default: 15)
+  --ncatalog          Brightest catalog stars used for the twirl blind solve (default: 30)
   --threshold         Star-detection threshold used during plate-solving (default: 20)
   --solver            Plate-solving backend: twirl (default) or astrometry (see below)
   --astrometry-cache  Directory for astrometry.net index files

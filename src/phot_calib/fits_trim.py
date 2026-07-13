@@ -122,7 +122,7 @@ def fits_trim(file, trim, overwrite=False, verbose=False, display=False, outdir=
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-def cli():
+def cli(argv=None):
     # command line arguments
     parser = argparse.ArgumentParser(description="Trim fits images")
 
@@ -139,7 +139,7 @@ def cli():
         "-d", "--display", help="Display trimmed image", action="store_true"
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     filenames = sorted(args.filenames)
     trim = args.trim

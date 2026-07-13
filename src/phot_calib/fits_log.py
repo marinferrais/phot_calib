@@ -270,7 +270,7 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
 #
 # --- ARGS PARSER -------------------------------------------------------------
 #
-def cli():
+def cli(argv=None):
     # harmless per-file datfix/unitfix notices would otherwise flood the console
     # (set at the entry point, not at import, to keep library use side-effect-free)
     warnings.simplefilter("ignore", FITSFixedWarning)
@@ -290,7 +290,7 @@ def cli():
         default=None,
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     dir_data = Path(args.dir_data)
     verbose = args.verbose

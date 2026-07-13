@@ -24,6 +24,7 @@ dependencies = [
 astrometry = ["astrometry>=4.0.0"]
 
 [project.scripts]
+pc = "phot_calib.cli:main"
 pc_run = "phot_calib.pc_run:cli"
 pc_log = "phot_calib.fits_log:cli"
 pc_trim = "phot_calib.fits_trim:cli"
