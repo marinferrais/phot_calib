@@ -1,0 +1,28 @@
+# Example user override for phot_calib (schema shared with mophot).
+#
+# Point the pipeline at your own copy of this file with, in order of precedence:
+#   1. pc_run --telescopes /path/to/observatories.toml ...
+#   2. export PHOT_CALIB_TELESCOPES=/path/to/observatories.toml
+#   3. ~/.config/phot_calib/observatories.toml
+#
+# It is deep-merged ON TOP of the bundled registry
+# (src/phot_calib/data/observatories.toml), so you only list the keys you change.
+
+# --- Add a brand-new telescope: a complete [observatory.<CODE>] block --------
+# <CODE> is the IAU/MPC observatory code.
+[observatory.XYZ]
+name = "My Observatory"
+aliases = ["MyTel", "MYTEL"]        # TELESCOP header values that map here
+instruments = ["MyCamera"]          # INSTRUME values (for empty-TELESCOP frames)
+telescope = "MyTel"                 # canonical labels, for logs
+instrument = "MyCamera"
+abbrv = "MO"                        # short code used in log / file names
+px_scale = 0.3                      # arcsec / pixel at binning 1x1
+saturated = 60000                   # ADU
+radec_separator = "XXX"             # "XXX" if RA/Dec already in degrees, else " "
+# trim = { B1 = [0, 0, 0, 0] }      # optional overscan trim boxes, per binning
+
+# --- Override a single value of a built-in telescope (deep merge) -------------
+# Only the keys you set change; everything else falls back to the bundled block.
+[observatory.W39]
+px_scale = 0.19

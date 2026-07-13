@@ -986,7 +986,7 @@ def cli():
         "-t",
         "--telescopes",
         help="Path to a user telescope TOML config (overrides "
-        "$PHOT_CALIB_TELESCOPES and ~/.config/phot_calib/telescopes.toml)",
+        "$PHOT_CALIB_TELESCOPES and ~/.config/phot_calib/observatories.toml)",
         type=str,
         default=None,
     )

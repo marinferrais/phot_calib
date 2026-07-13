@@ -33,15 +33,19 @@ uv sync
 
 0. Add your telescope settings if needed.
 
-A handful of telescopes are built into the package. To add your own (or override
-a built-in), create a TOML file — see [setup/telescopes.example.toml](setup/telescopes.example.toml)
-for the format — and point the pipeline at it, in this order of precedence:
+A handful of telescopes are built into the package
+([src/phot_calib/data/observatories.toml](src/phot_calib/data/observatories.toml),
+same schema as mophot's observatory registry). To add your own — or change a
+single value of a built-in one — create an override TOML with just the keys you
+set (it is deep-merged on top of the bundled registry); see
+[setup/observatories.example.toml](setup/observatories.example.toml) for the
+format. Point the pipeline at it, in this order of precedence:
 
 ```bash
-pc_run --telescopes /path/to/telescopes.toml listraw.txt   # explicit
-export PHOT_CALIB_TELESCOPES=/path/to/telescopes.toml      # environment variable
+pc_run --telescopes /path/to/observatories.toml listraw.txt  # explicit
+export PHOT_CALIB_TELESCOPES=/path/to/observatories.toml     # environment variable
 # or place it at the default location:
-#   ~/.config/phot_calib/telescopes.toml
+#   ~/.config/phot_calib/observatories.toml
 ```
 
 Because your telescopes live in your own file (not in the tracked source), they
