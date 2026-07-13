@@ -762,6 +762,10 @@ def main(
 
     # trim images: raw data is left untouched; trimmed copies go to a sibling
     # datatrim/<night> dir and the in-memory paths are updated to point there.
+    # The column must hold Python objects first: it is sized to the longest raw
+    # path, and the (longer) datatrim paths would be silently truncated on
+    # assignment into a fixed-width string column.
+    traw["filename"] = traw["filename"].astype(object)
     dir_datatrim = dir_dataraw.parent.parent / "datatrim" / dir_dataraw.name
     for binning in set(traw["bin"]):
         trim_key = f"trimB{binning}"
