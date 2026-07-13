@@ -2,6 +2,11 @@
 
 """FITS_PLATESOLVE - Plate solve FITS images
 
+Orchestration only: detection, refinement/quality gating and the blind-solve
+backends live in the pure :mod:`phot_calib.solve` library; this module chains
+them per frame (cheapest-prior-first), writes the accepted WCS + provenance
+into the headers, and provides the CLI.
+
 creation : MAR 2026
 """
 
@@ -11,36 +16,47 @@ creation : MAR 2026
 
 import argparse
 import logging
-import re
 import sys
 from datetime import datetime
-from tqdm.auto import tqdm
 
-# FITS manipulation
-from astropy.io import fits
-from astropy.coordinates import SkyCoord
-from astropy.wcs import WCS
-from astropy.wcs.utils import fit_wcs_from_points
 import astropy.units as u
-
-# Plotting
 import matplotlib.pyplot as plt
-
 import numpy as np
-
-# eloy
-from eloy import detection, viz
-from twirl import compute_wcs, gaia_radecs
-from twirl.geometry import sparsify
-from twirl.match import cross_match
-
-import contextlib
-import os
-import warnings
-from pathlib import Path
+from astropy.io import fits
+from eloy import viz
+from tqdm.auto import tqdm
 
 # pipeline-specific imports
 from phot_calib.telescopes import resolve_obsparam
+
+# solving logic lives in the pure phot_calib.solve library; the historical
+# module-level names are kept as aliases so existing callers/tests still work.
+from phot_calib.solve.backends import (  # noqa: F401
+    ASTROMETRY_NSTARS,
+    ASTROMETRY_SERIES,
+    DEFAULT_ASTROMETRY_CACHE,
+    FOOTPRINT_MARGIN,
+    FOV_QUERY_MARGIN,
+    SPARSIFY_SEP_PX,
+    _ASTROMETRY_SCALE_UPPER_ARCMIN,
+    build_astrometry_solver,
+    suppress_output,
+)
+from phot_calib.solve.backends import astrometry_scales as _astrometry_scales  # noqa: F401
+from phot_calib.solve.backends import astrometry_solve as _astrometry_solve  # noqa: F401
+from phot_calib.solve.backends import blind_solve as _blind_solve  # noqa: F401
+from phot_calib.solve.backends import field_geometry as _field_geometry  # noqa: F401
+from phot_calib.solve.backends import field_setup as _field_setup  # noqa: F401
+from phot_calib.solve.detect import detect_sources as _detect_sources  # noqa: F401
+from phot_calib.solve.refine import (  # noqa: F401
+    REFINE_MIN_STARS,
+    REFINE_TOL_PX,
+    check_wcs_quality,
+)
+from phot_calib.solve.refine import header_wcs_prior as _header_wcs_prior  # noqa: F401
+from phot_calib.solve.refine import refine_wcs as _refine_wcs  # noqa: F401
+from phot_calib.solve.refine import strip_wcs_keywords as _strip_wcs_keywords  # noqa: F401
+from phot_calib.solve.refine import wcs_quality_reason as _wcs_quality_reason  # noqa: F401
 
 # module logger; captured by the "phot_calib" package logger when run from the
 # pipeline, and falls back to the root last-resort handler when run standalone.
@@ -50,200 +66,9 @@ logger = logging.getLogger(
     "phot_calib.fits_platesolve" if __name__ == "__main__" else __name__
 )
 
-# --- plate-solving tuning ----------------------------------------------------
-# Gaia query radius as a multiple of the image half-diagonal (the frame's
-# circumscribing circle); >1 leaves margin for pointing error.
-FOV_QUERY_MARGIN = 1.2
-# Keep queried catalog stars within this multiple of the half-diagonal of the
-# header pointing (rotation-independent footprint bound).
-FOOTPRINT_MARGIN = 1.1
-# Minimum separation (pixels) between kept catalog stars, to drop blends.
-SPARSIFY_SEP_PX = 30
-# Pixel radius used to cross-match a frame against a propagated prior WCS.
-REFINE_TOL_PX = 5.0
-# Minimum matched stars required to trust a refine (vs. a fresh blind solve).
-REFINE_MIN_STARS = 6
-
-# --- astrometry.net backend (optional) ---------------------------------------
-# The `astrometry` package (Linux/macOS only) plate-solves via astrometry.net's
-# engine, which is far more robust than twirl on dense / saturated fields.
-# Installed on demand via `uv sync --extra astrometry`; imported lazily so the
-# core package still installs where it cannot build (e.g. Windows).
-ASTROMETRY_SERIES = "series_5200"  # Gaia DR2-based index files
-DEFAULT_ASTROMETRY_CACHE = Path.home() / ".cache" / "phot_calib" / "astrometry"
-# Upper field width (arcmin) each astrometry.net index scale (0..19) solves.
-_ASTROMETRY_SCALE_UPPER_ARCMIN = (
-    2.8,
-    4,
-    5.6,
-    8,
-    11,
-    16,
-    22,
-    30,
-    42,
-    60,
-    85,
-    120,
-    170,
-    240,
-    340,
-    480,
-    680,
-    1000,
-    1400,
-    2000,
-)
-# Number of detected sources handed to the astrometry solver (it handles many).
-ASTROMETRY_NSTARS = 80
-
 #
 # --- FUNCTIONS ---------------------------------------------------------------
 #
-
-# WCS / distortion keywords a prior solution may have written. They are deleted
-# before a fresh solution is stamped so the header carries exactly one WCS
-# representation: acquisition software often writes a CD matrix, while
-# ``wcs.to_header()`` writes PC + CDELT, and CD keywords left beside them make a
-# header two readers can legitimately disagree on (astropy prefers PC; ds9 /
-# wcstools / SExtractor prefer CD). SIP distortion terms are likewise stale.
-_WCS_KEY_RE = re.compile(
-    r"^(WCSAXES|CTYPE\d+|CRVAL\d+|CRPIX\d+|CUNIT\d+|CDELT\d+|CROTA\d+"
-    r"|CD\d+_\d+|PC\d+_\d+|[AB]P?_\d+_\d+|[AB]P?_ORDER|[AB]P?_DMAX)$"
-)
-
-
-def _strip_wcs_keywords(header):
-    """Delete any existing WCS / SIP distortion keywords from ``header`` in
-    place, so a freshly written solution is the header's only WCS."""
-    for key in list(header):
-        if _WCS_KEY_RE.match(key):
-            del header[key]
-
-
-@contextlib.contextmanager
-def suppress_output():
-    """Silence the stdout/stderr chatter from eloy / twirl."""
-    with open(os.devnull, "w") as devnull:
-        with (
-            contextlib.redirect_stdout(devnull),
-            contextlib.redirect_stderr(devnull),
-        ):
-            yield
-
-
-def _field_geometry(data, header, obsparam):
-    """Return (center SkyCoord, pixel_scale [deg/px], diagonal [deg]) from the
-    header pointing and telescope pixel scale. Shared by the Gaia query and the
-    astrometry backend."""
-    pixel_scale = header[obsparam["binning"][0]] * obsparam["px_scale"] / 3600
-    height, width = data.shape[0], data.shape[1]
-    diagonal = np.hypot(width, height) * pixel_scale
-    ra = header[obsparam["ra"]]
-    dec = header[obsparam["dec"]]
-    if obsparam["radec_separator"] == "XXX":
-        center = SkyCoord(ra, dec, unit=("deg", "deg"))
-    else:
-        center = SkyCoord(ra, dec, unit=("h", "deg"))
-    return center, pixel_scale, diagonal
-
-
-def _field_setup(data, header, obsparam, verbose=False):
-    """Return the sparsified Gaia catalog covering the image footprint.
-
-    The catalog is queried on the image *diagonal* (not just its width) so the
-    corners of non-square frames are covered, then filtered to the footprint
-    circle around the header pointing so that the brightest catalog stars are
-    the ones actually on the frame.
-    """
-    center, pixel_scale, diagonal = _field_geometry(data, header, obsparam)
-    half_diag = diagonal / 2
-    if verbose:
-        tqdm.write(f"Field center : {center.to_string('hmsdms')}")
-        tqdm.write("Querying GAIA catalog ...")
-    with suppress_output():
-        # gaia_radecs' circular query uses radius = fov/2, so pass the diagonal
-        # (× margin) to get a radius of FOV_QUERY_MARGIN × half-diagonal
-        all_radecs = gaia_radecs(center, FOV_QUERY_MARGIN * diagonal)
-    # keep only stars that can land on the frame: within the circumscribing
-    # circle of the pointing (plus a margin for pointing error). Preserves the
-    # brightness ordering from the query.
-    catalog = SkyCoord(all_radecs[:, 0], all_radecs[:, 1], unit="deg")
-    in_footprint = center.separation(catalog) < (FOOTPRINT_MARGIN * half_diag) * u.deg
-    if in_footprint.any():
-        all_radecs = all_radecs[in_footprint]
-    else:
-        logger.warning(
-            "No catalog stars fall on the frame footprint; the pointing may be "
-            "wrong. Keeping the full query for a blind solve."
-        )
-    # thin blends: minimum separation tied to the pixel scale (not a fixed angle)
-    return sparsify(all_radecs, SPARSIFY_SEP_PX * pixel_scale)
-
-
-def check_wcs_quality(wcs, sources_xy, gaia_coords, match_radius=3.0, verbose=True):
-    """
-    Check WCS quality by cross-matching detected sources with GAIA catalog.
-
-    Parameters
-    ----------
-    header      : FITS header containing WCS solution
-    sources_xy  : array of shape (N, 2) — pixel coordinates (x, y) of detected sources
-    gaia_coords : SkyCoord — GAIA catalog coordinates
-    match_radius: float — matching radius in arcseconds
-    verbose     : bool — print summary
-
-    Returns
-    -------
-    rms_ra      : RMS in RA direction (arcsec)
-    rms_dec     : RMS in Dec direction (arcsec)
-    rms_total   : total RMS (arcsec)
-    n_matches   : number of matched sources
-    """
-
-    # Convert detected source pixel coords to sky coords
-    sources_ra, sources_dec = wcs.all_pix2world(sources_xy[:, 0], sources_xy[:, 1], 0)
-    sources_coords = SkyCoord(ra=sources_ra * u.deg, dec=sources_dec * u.deg)
-    gaia_coords = SkyCoord(ra=gaia_coords[:, 0] * u.deg, dec=gaia_coords[:, 1] * u.deg)
-
-    # Cross-match sources with GAIA
-    idx, sep, _ = sources_coords.match_to_catalog_sky(gaia_coords)
-
-    # Keep only matches within match_radius
-    match_mask = sep < match_radius * u.arcsec
-    n_matches = match_mask.sum()
-
-    if n_matches == 0:
-        logger.warning("No matches found — WCS may be completely wrong")
-        return None, None, None, 0
-
-    # Matched pairs
-    matched_sources = sources_coords[match_mask]
-    matched_gaia = gaia_coords[idx[match_mask]]
-
-    # Compute residuals in RA and Dec (arcsec)
-    delta_ra = (matched_sources.ra - matched_gaia.ra).to(u.arcsec).value
-    delta_dec = (matched_sources.dec - matched_gaia.dec).to(u.arcsec).value
-
-    # Correct RA residuals for cos(dec) projection
-    cos_dec = np.cos(matched_gaia.dec.to(u.rad).value)
-    delta_ra = delta_ra * cos_dec
-
-    # Compute RMS
-    rms_ra = np.sqrt(np.mean(delta_ra**2))
-    rms_dec = np.sqrt(np.mean(delta_dec**2))
-    rms_total = np.sqrt(np.mean(delta_ra**2 + delta_dec**2))
-
-    if verbose:
-        tqdm.write(f"Matched sources : {n_matches} / {len(sources_xy)}")
-        # tqdm.write(f"RMS RA          : {rms_ra:.3f} arcsec")
-        # tqdm.write(f"RMS Dec         : {rms_dec:.3f} arcsec")
-        tqdm.write(f"RMS total       : {rms_total:.3f} arcsec")
-        tqdm.write(
-            f"Max residual    : {np.sqrt(delta_ra**2 + delta_dec**2).max():.3f} arcsec"
-        )
-
-    return rms_ra, rms_dec, rms_total, n_matches
 
 
 def display_wcs(wcs, data, all_radecs, coords, file):
@@ -272,170 +97,6 @@ def display_wcs(wcs, data, all_radecs, coords, file):
     dec.set_ticks(spacing=1 * u.arcmin)
     fig.tight_layout()
     plt.show()
-
-
-def _detect_sources(data, obsparam, nstars, threshold, verbose=False):
-    """Detect up to ``nstars`` clean point sources, ranked by peak flux.
-
-    Rejects saturated stars and non-stellar shapes (cosmics, hot columns,
-    galaxies, bad blends) whose centroids would not land where the catalog
-    predicts, and lowers the detection threshold adaptively until enough
-    sources are found (sparse / faint fields).
-    """
-    saturated = obsparam.get("saturated")
-    min_sources = max(nstars, 8)
-    thr = float(threshold)
-    good = []
-    for _ in range(5):
-        regions = detection.stars_detection(data, threshold=thr, opening=2)
-        good = []
-        for r in regions:
-            # skip saturated stars (flat-topped -> unreliable centroid)
-            if saturated is not None and r.intensity_max >= saturated:
-                continue
-            # skip elongated / non-stellar detections
-            if r.eccentricity > 0.8:
-                continue
-            good.append(r)
-        if len(good) >= min_sources:
-            break
-        # too few: lower the threshold and try again (down to a floor)
-        if thr <= 3:
-            break
-        thr = max(thr / 2, 3)
-    if verbose and thr != threshold:
-        tqdm.write(f"Detection threshold lowered to {thr:g} to reach enough sources")
-    # rank by peak flux (robust brightness proxy for unsaturated point sources)
-    good = sorted(good, key=lambda r: r.intensity_max, reverse=True)
-    return np.array([r.centroid_weighted[::-1] for r in good])[0:nstars]
-
-
-def _refine_wcs(prior_wcs, coords, all_radecs, tolerance_px=REFINE_TOL_PX):
-    """Refine a WCS from a propagated prior, skipping the blind quad search.
-
-    Projects the catalog into pixels with ``prior_wcs``, cross-matches the
-    detected sources to it, and refits. Returns ``None`` (caller falls back to
-    a blind solve) when too few stars match — e.g. after a large drift or a
-    meridian flip.
-    """
-    xy = np.array(prior_wcs.world_to_pixel_values(all_radecs[:, 0], all_radecs[:, 1])).T
-    matches = cross_match(coords, xy, tolerance=tolerance_px)
-    if len(matches) < REFINE_MIN_STARS:
-        return None
-    i, j = matches.T
-    return fit_wcs_from_points(
-        (coords[i, 0], coords[i, 1]), SkyCoord(all_radecs[j], unit="deg")
-    )
-
-
-def _header_wcs_prior(header):
-    """Celestial WCS already present in the header, or ``None``.
-
-    Acquisition software often writes an approximate solution (good to a few
-    pixels); it makes an excellent refine prior on fields where the blind quad
-    search struggles (e.g. crowded galactic-plane fields).
-    """
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            wcs = WCS(header)
-    except Exception:
-        return None
-    return wcs if wcs.has_celestial else None
-
-
-def _blind_solve(coords, all_radecs, ncatalog, file):
-    """Blind WCS via twirl's quad matching; returns None on failure."""
-    try:
-        with suppress_output():
-            return compute_wcs(coords, all_radecs[0:ncatalog], tolerance=10)
-    except Exception as e:
-        logger.error(f"Error occurred while plate-solving {file}: {e}")
-        return None
-
-
-def _wcs_quality_reason(wcs, coords, all_radecs, verbose=False):
-    """Return (rms_total, n_matches, reason) — reason is None when the WCS
-    passes the acceptance thresholds, else a human-readable failure string."""
-    _, _, rms_total, n_matches = check_wcs_quality(
-        wcs, coords, all_radecs, match_radius=3.0, verbose=verbose
-    )
-    if rms_total is None or n_matches / len(coords) < 0.3:
-        return (
-            rms_total,
-            n_matches,
-            (f"only {n_matches}/{len(coords)} sources matched (< 30%)"),
-        )
-    if rms_total > 2.0:
-        return rms_total, n_matches, f"high RMS ({rms_total:.2f} arcsec)"
-    return rms_total, n_matches, None
-
-
-def _astrometry_scales(field_arcmin):
-    """Astrometry.net index scales (a small set bracketing the field size), so
-    only the relevant index files are loaded/downloaded rather than all 20."""
-    import bisect
-
-    n = len(_ASTROMETRY_SCALE_UPPER_ARCMIN)
-    i = min(bisect.bisect_left(_ASTROMETRY_SCALE_UPPER_ARCMIN, field_arcmin), n - 1)
-    return sorted({max(0, i - 1), i, min(n - 1, i + 1)})
-
-
-def build_astrometry_solver(field_arcmin, cache_dir=None):
-    """Build (once) an astrometry.net solver for fields of ~``field_arcmin``.
-
-    The ``astrometry`` package (Linux/macOS only) is imported lazily and its
-    index files are downloaded to ``cache_dir`` on first use. Raises a clear
-    ``RuntimeError`` if the package is not installed.
-    """
-    try:
-        import astrometry
-    except ImportError as e:  # pragma: no cover - environment dependent
-        raise RuntimeError(
-            "The astrometry backend needs the 'astrometry' package "
-            "(Linux/macOS only). Install it with `uv sync --extra astrometry`."
-        ) from e
-    cache_dir = Path(cache_dir) if cache_dir else DEFAULT_ASTROMETRY_CACHE
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    series = getattr(astrometry, ASTROMETRY_SERIES)
-    scales = set(_astrometry_scales(field_arcmin))
-    logger.info(
-        f"Loading astrometry.net index files (scales {sorted(scales)}) "
-        f"from {cache_dir} (downloads on first use) ..."
-    )
-    return astrometry.Solver(
-        series.index_files(cache_directory=str(cache_dir), scales=scales)
-    )
-
-
-def _astrometry_solve(
-    solver, coords, ra_deg, dec_deg, pixel_scale_arcsec, radius_deg, file
-):
-    """Blind WCS via astrometry.net; returns an astropy WCS or None.
-
-    The known pixel scale (±20%) and header pointing constrain the search, so
-    it is both fast and robust — including on dense / saturated fields.
-    """
-    import astrometry
-
-    try:
-        solution = solver.solve(
-            stars=[(float(x), float(y)) for x, y in coords],
-            size_hint=astrometry.SizeHint(
-                lower_arcsec_per_pixel=0.8 * pixel_scale_arcsec,
-                upper_arcsec_per_pixel=1.2 * pixel_scale_arcsec,
-            ),
-            position_hint=astrometry.PositionHint(
-                ra_deg=ra_deg, dec_deg=dec_deg, radius_deg=radius_deg
-            ),
-            solution_parameters=astrometry.SolutionParameters(),
-        )
-    except Exception as e:
-        logger.error(f"Error occurred while plate-solving {file}: {e}")
-        return None
-    if not solution.has_match():
-        return None
-    return solution.best_match().astropy_wcs()
 
 
 def fits_platesolve(
@@ -744,12 +405,6 @@ def cli(argv=None):
     args = parser.parse_args(argv)
 
     filenames = sorted(args.filenames)
-    nstars = args.nstars
-    safe_mode = args.safe_mode
-    verbose = args.verbose
-    display = args.display
-    interactive = args.interactive
-    telescopes_path = args.telescopes
 
     if ("*" in filenames[0]) or ("?" in filenames[0]):
         from glob import glob
@@ -760,16 +415,16 @@ def cli(argv=None):
         raise SystemExit(1)
     fits_platesolve(
         filenames,
-        nstars=nstars,
+        nstars=args.nstars,
         ncatalog=args.ncatalog,
         threshold=args.threshold,
         solver=args.solver,
         astrometry_cache=args.astrometry_cache,
-        safe_mode=safe_mode,
-        verbose=verbose,
-        display=display,
-        interactive=interactive,
-        telescopes_path=telescopes_path,
+        safe_mode=args.safe_mode,
+        verbose=args.verbose,
+        display=args.display,
+        interactive=args.interactive,
+        telescopes_path=args.telescopes,
     )
 
 
