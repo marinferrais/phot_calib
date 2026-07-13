@@ -8,14 +8,17 @@ file is the first found of:
 
     1. an explicit path (``--telescopes`` / ``resolve_obsparam(path=...)``)
     2. the ``$PHOT_CALIB_TELESCOPES`` environment variable
-    3. ``~/.config/phot_calib/observatories.toml``
+    3. the ``$MOPHOT_OBSERVATORIES`` environment variable (shared with mophot)
+    4. ``~/.config/phot_calib/observatories.toml``
+    5. ``~/.config/mophot/observatories.toml`` (shared with mophot)
 
 The schema mirrors mophot's ``observatories.toml`` (code-keyed observatory
 blocks with ``aliases``, global ``[keywords]`` lookup lists, ``[bands]`` and
 ``[generic]``) and extends it with the calibration-specific keys phot_calib
 needs (``abbrv``, ``px_scale``, ``saturated``, ``radec_separator``, ``trim``,
 ``instruments``). Because both loaders ignore unknown keys, one override file
-can serve both pipelines.
+can serve both pipelines — so phot_calib also reads mophot's env var and
+default config location (3, 5) as fallbacks.
 
 The rest of the pipeline consumes the registry through :func:`resolve_obsparam`,
 which returns the legacy flat ``obsparam`` dict (concept -> header keyword or
@@ -33,6 +36,13 @@ _BUNDLED = Path(__file__).with_name("data") / "observatories.toml"
 
 ENV_VAR = "PHOT_CALIB_TELESCOPES"
 DEFAULT_USER_CONFIG = Path.home() / ".config" / "phot_calib" / "observatories.toml"
+
+# The registry schema is unified with mophot's, so a single observatory config
+# can serve both pipelines. After phot_calib's own inputs, the loader falls back
+# to mophot's env var / default location (used if present — never an error, as
+# it is mophot's variable, not a phot_calib typo).
+MOPHOT_ENV_VAR = "MOPHOT_OBSERVATORIES"
+MOPHOT_USER_CONFIG = Path.home() / ".config" / "mophot" / "observatories.toml"
 
 # Keys every NEW observatory block must define (a deep-merge override of an
 # existing block may be partial). A missing key would otherwise only surface as
@@ -89,10 +99,19 @@ def _read_toml(path):
 def user_config_path(explicit=None):
     """Return the override-file path in effect (or None).
 
-    Precedence: explicit path > ``$PHOT_CALIB_TELESCOPES`` > the per-user
-    ``~/.config`` file. An explicit or env-var path that does not exist raises
-    ``FileNotFoundError`` (likely a typo); the default location is silently
-    ignored when absent.
+    Precedence:
+
+    1. an explicit path;
+    2. ``$PHOT_CALIB_TELESCOPES``;
+    3. ``$MOPHOT_OBSERVATORIES`` (shared with mophot);
+    4. ``~/.config/phot_calib/observatories.toml``;
+    5. ``~/.config/mophot/observatories.toml`` (shared with mophot).
+
+    phot_calib's own inputs (1, 2) raise ``FileNotFoundError`` when they point
+    at a missing file (likely a typo). The mophot fallbacks (3, 5) and the
+    per-user default (4) are used only if present — a missing one is skipped,
+    so one config file can serve both pipelines without either erroring on the
+    other's absence.
     """
     if explicit:
         p = Path(explicit).expanduser()
@@ -105,8 +124,15 @@ def user_config_path(explicit=None):
         if not p.is_file():
             raise FileNotFoundError(f"{ENV_VAR} points to a missing file: {p}")
         return p
-    if DEFAULT_USER_CONFIG.is_file():
-        return DEFAULT_USER_CONFIG
+    # shared fallback: mophot's env var (soft — it is mophot's variable, not a
+    # phot_calib typo, so a missing target is skipped rather than raised)
+    mophot_env = os.environ.get(MOPHOT_ENV_VAR)
+    if mophot_env and Path(mophot_env).expanduser().is_file():
+        return Path(mophot_env).expanduser()
+    # default config files: phot_calib's own first, then the shared mophot one
+    for default in (DEFAULT_USER_CONFIG, MOPHOT_USER_CONFIG):
+        if default.is_file():
+            return default
     # a config at the pre-unification default location would otherwise be
     # silently ignored; tell the user their telescopes are not being loaded
     legacy = DEFAULT_USER_CONFIG.with_name("telescopes.toml")

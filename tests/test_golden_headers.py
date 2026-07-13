@@ -17,7 +17,9 @@ from phot_calib.registry import resolve_obsparam
 @pytest.fixture(autouse=True)
 def _no_user_config(monkeypatch, tmp_path):
     monkeypatch.delenv(registry.ENV_VAR, raising=False)
+    monkeypatch.delenv(registry.MOPHOT_ENV_VAR, raising=False)
     monkeypatch.setattr(registry, "DEFAULT_USER_CONFIG", tmp_path / "none.toml")
+    monkeypatch.setattr(registry, "MOPHOT_USER_CONFIG", tmp_path / "none_mophot.toml")
     registry.clear_cache()
     yield
     registry.clear_cache()

@@ -51,6 +51,14 @@ export PHOT_CALIB_TELESCOPES=/path/to/observatories.toml     # environment varia
 Because your telescopes live in your own file (not in the tracked source), they
 are never lost or conflicted on `git pull`.
 
+The registry schema is the same as [mophot](https://github.com/marinferrais/mophot)'s,
+so **one file can configure both pipelines**. If you already keep a mophot
+observatory config, phot_calib picks it up automatically as a fallback —
+`$MOPHOT_OBSERVATORIES`, then `~/.config/mophot/observatories.toml` — after its
+own settings. Full precedence: `--telescopes` > `$PHOT_CALIB_TELESCOPES` >
+`$MOPHOT_OBSERVATORIES` > `~/.config/phot_calib/observatories.toml` >
+`~/.config/mophot/observatories.toml`.
+
 1. Structure you raw data. Here is an example for a telescope named myobservatory (MO):
 ```text
 myobservatory/
