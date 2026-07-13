@@ -25,5 +25,27 @@ jobs:
         if: runner.os == 'Linux'
         run: uvx pre-commit run --all-files --show-diff-on-failure
 
-      - name: Run tests
-        run: uv run pytest
+      - name: Run tests with coverage
+        run: uv run pytest --cov=phot_calib --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+
+  # The astrometry.net backend compiles a C engine and only builds on
+  # Linux/macOS; this job guards that the optional extra still installs and
+  # imports (the unit tests mock the package, so they never exercise the real
+  # build).
+  astrometry-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+      - name: Install with the astrometry extra
+        run: uv sync --extra astrometry
+      - name: Import the astrometry backend
+        run: uv run python -c "import astrometry; from phot_calib.solve.backends import build_astrometry_solver; print('astrometry', astrometry.__version__)"

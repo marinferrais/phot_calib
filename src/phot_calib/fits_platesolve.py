@@ -26,24 +26,25 @@ from astropy.io import fits
 from eloy import viz
 from tqdm.auto import tqdm
 
-# pipeline-specific imports
-from phot_calib.telescopes import resolve_obsparam
-
 # solving logic lives in the pure phot_calib.solve library; the historical
 # module-level names are kept as aliases so existing callers/tests still work.
 from phot_calib.solve.backends import (  # noqa: F401
+    _ASTROMETRY_SCALE_UPPER_ARCMIN,
     ASTROMETRY_NSTARS,
     ASTROMETRY_SERIES,
     DEFAULT_ASTROMETRY_CACHE,
     FOOTPRINT_MARGIN,
     FOV_QUERY_MARGIN,
     SPARSIFY_SEP_PX,
-    _ASTROMETRY_SCALE_UPPER_ARCMIN,
     build_astrometry_solver,
     suppress_output,
 )
-from phot_calib.solve.backends import astrometry_scales as _astrometry_scales  # noqa: F401
-from phot_calib.solve.backends import astrometry_solve as _astrometry_solve  # noqa: F401
+from phot_calib.solve.backends import (
+    astrometry_scales as _astrometry_scales,  # noqa: F401
+)
+from phot_calib.solve.backends import (
+    astrometry_solve as _astrometry_solve,  # noqa: F401
+)
 from phot_calib.solve.backends import blind_solve as _blind_solve  # noqa: F401
 from phot_calib.solve.backends import field_geometry as _field_geometry  # noqa: F401
 from phot_calib.solve.backends import field_setup as _field_setup  # noqa: F401
@@ -55,8 +56,15 @@ from phot_calib.solve.refine import (  # noqa: F401
 )
 from phot_calib.solve.refine import header_wcs_prior as _header_wcs_prior  # noqa: F401
 from phot_calib.solve.refine import refine_wcs as _refine_wcs  # noqa: F401
-from phot_calib.solve.refine import strip_wcs_keywords as _strip_wcs_keywords  # noqa: F401
-from phot_calib.solve.refine import wcs_quality_reason as _wcs_quality_reason  # noqa: F401
+from phot_calib.solve.refine import (
+    strip_wcs_keywords as _strip_wcs_keywords,  # noqa: F401
+)
+from phot_calib.solve.refine import (
+    wcs_quality_reason as _wcs_quality_reason,  # noqa: F401
+)
+
+# pipeline-specific imports
+from phot_calib.telescopes import resolve_obsparam
 
 # module logger; captured by the "phot_calib" package logger when run from the
 # pipeline, and falls back to the root last-resort handler when run standalone.

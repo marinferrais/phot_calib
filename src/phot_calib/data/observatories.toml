@@ -87,6 +87,9 @@ elevation_m = 0.0
 #   saturated         saturation level (ADU)
 #   radec_separator   " " for sexagesimal RA/Dec, "XXX" when already in degrees
 #   trim              overscan trim boxes per binning: {B1 = [x0,x1,y0,y1], ...}
+#   require_masters   which masters must exist to calibrate (default all three);
+#                     e.g. ["dark", "flat"] for a CMOS camera with no separate
+#                     bias — a missing non-required master is treated as a no-op
 #   gain/read_noise/diameter_cm/elevation_m   mophot photometry constants
 # ---------------------------------------------------------------------------
 

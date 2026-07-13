@@ -12,20 +12,21 @@ creation : Feb 2026
 # Command line arguments parser
 import argparse
 import logging
+import warnings
 
 # Filesytem paths
 from pathlib import Path
 
-# FITS, table and time
-from astropy.io import fits, ascii
-from astropy.table import Table, vstack, unique
-from astropy.time import Time
-from astropy.wcs import WCS, FITSFixedWarning
-
 # for nan handling
 import numpy as np
 
-import warnings
+# FITS, table and time
+from astropy.io import ascii, fits
+from astropy.table import Table, unique, vstack
+from astropy.time import Time
+from astropy.wcs import WCS, FITSFixedWarning
+
+from phot_calib.naming import resolve_object
 
 # pipeline-specific imports
 from phot_calib.telescopes import (
@@ -33,7 +34,6 @@ from phot_calib.telescopes import (
     normalize_imagetyp,
     resolve_obsparam,
 )
-from phot_calib.naming import resolve_object
 
 # module logger; captured by the "phot_calib" package logger from the pipeline.
 # Use the package-qualified name when run as a script so records still reach

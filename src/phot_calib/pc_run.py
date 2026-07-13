@@ -27,11 +27,10 @@ from astropy.table import Table
 
 # pipeline-specific imports
 from phot_calib import logs
-from phot_calib.manifest import MANIFEST_NAME, Manifest, run_hash
 from phot_calib.fits_log import fits_log
 from phot_calib.fits_platesolve import fits_platesolve
 from phot_calib.fits_trim import fits_trim
-from phot_calib.viz import make_video
+from phot_calib.manifest import MANIFEST_NAME, Manifest, run_hash
 
 # stage logic lives in phot_calib.steps / naming; re-exported here so existing
 # callers and tests can keep using the historical pc_run.* names.
@@ -52,6 +51,7 @@ from phot_calib.steps.masters import (  # noqa: F401
     read_mcalibs,
     update_mcalibs,
 )
+from phot_calib.viz import make_video
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -494,7 +494,7 @@ def read_listraw(listraw):
     """
     listraw = Path(listraw).resolve()
     dir_dataraw_list = []
-    with open(listraw, "r") as f:
+    with open(listraw) as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith("#"):

@@ -21,6 +21,10 @@ px_scale = 0.3                      # arcsec / pixel at binning 1x1
 saturated = 60000                   # ADU
 radec_separator = "XXX"             # "XXX" if RA/Dec already in degrees, else " "
 # trim = { B1 = [0, 0, 0, 0] }      # optional overscan trim boxes, per binning
+# require_masters = ["dark", "flat"] # which masters MUST exist to calibrate
+#                                    # (default: all three). A CMOS camera with
+#                                    # no separate bias lists only dark+flat; a
+#                                    # missing non-required master is a no-op.
 
 # --- Override a single value of a built-in telescope (deep merge) -------------
 # Only the keys you set change; everything else falls back to the bundled block.
