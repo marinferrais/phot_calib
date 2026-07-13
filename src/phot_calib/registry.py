@@ -148,6 +148,15 @@ def _validate_user_observatories(user_data, config_path, bundled):
                     f"{config_path}: [observatory.{code}] trim.{binning} must "
                     f"list four pixel offsets [x0, x1, y0, y1], got {box!r}"
                 )
+        if "require_masters" in block:
+            bad = [
+                m for m in block["require_masters"] if m not in ("bias", "dark", "flat")
+            ]
+            if bad:
+                raise ValueError(
+                    f"{config_path}: [observatory.{code}] require_masters may only "
+                    f"list 'bias', 'dark', 'flat'; got {bad!r}"
+                )
 
 
 @functools.lru_cache(maxsize=8)
@@ -267,6 +276,12 @@ class Registry:
         readoutm = kw("readoutm")
         if readoutm is not None:
             obs["readoutm"] = readoutm
+        # which master frames must exist to calibrate this instrument; a missing
+        # non-required master is treated as a no-op (bias 0 / dark 0 / flat 1),
+        # so bias-less CMOS or flat-less workflows can calibrate. Default: all.
+        obs["require_masters"] = tuple(
+            block.get("require_masters", ("bias", "dark", "flat"))
+        )
         return obs
 
 

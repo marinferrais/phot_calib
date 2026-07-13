@@ -36,7 +36,20 @@ packages = ["src/phot_calib"]
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-cov>=5.0",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# Pinned so local `ruff`/`ruff-format` and the pre-commit hook agree with CI.
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+# defaults (E, F) plus import sorting (I) and modern-Python upgrades (UP)
+select = ["E", "F", "I", "UP"]
+# line length is owned by the formatter, which cannot always wrap long string
+# literals (e.g. the video-title f-string); don't double-flag those as lint.
+ignore = ["E501"]

@@ -92,26 +92,36 @@ def calibration_sequence(
         naxis=naxis,
         max_age_days=max_age_days,
     )
-    # strict policy: skip this filter/binning group if any master is missing
-    missing = [
+    # policy: a master listed in require_masters must exist (else skip the
+    # group); a missing non-required master is a no-op — its neutral element
+    # (bias 0 / dark 0 / flat 1) so eloy's calibrate is called unchanged.
+    # This is what lets bias-less CMOS or flat-less workflows calibrate.
+    require = obsparam.get("require_masters", ("bias", "dark", "flat"))
+    neutral = {"bias": 0.0, "dark": 0.0, "flat": 1.0}
+    master_files = {"bias": mbias_file, "dark": mdark_file, "flat": mflat_file}
+    missing_required = [
         name
-        for name, mfile in (
-            ("bias", mbias_file),
-            ("dark", mdark_file),
-            ("flat", mflat_file),
-        )
-        if mfile is None
+        for name in ("bias", "dark", "flat")
+        if master_files[name] is None and name in require
     ]
-    if missing:
+    if missing_required:
         logger.warning(
             f"Skipping calibration of {t['filter'][0]} B{t['bin'][0]}: "
-            f"no master {', '.join(missing)} found"
+            f"no master {', '.join(missing_required)} found"
         )
         return []
+    missing_optional = [
+        name for name in ("bias", "dark", "flat") if master_files[name] is None
+    ]
+    if missing_optional:
+        logger.info(
+            f"Calibrating {t['filter'][0]} B{t['bin'][0]} without master "
+            f"{', '.join(missing_optional)} (not required for this instrument)"
+        )
 
-    mbias = fits.getdata(mbias_file)
-    mdark = fits.getdata(mdark_file)
-    mflat = fits.getdata(mflat_file)
+    mbias = fits.getdata(mbias_file) if mbias_file is not None else neutral["bias"]
+    mdark = fits.getdata(mdark_file) if mdark_file is not None else neutral["dark"]
+    mflat = fits.getdata(mflat_file) if mflat_file is not None else neutral["flat"]
 
     # create the output dir only now that a master set is available: a group
     # skipped by the strict policy above leaves no empty target subfolder behind

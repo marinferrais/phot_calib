@@ -344,6 +344,87 @@ def test_calibration_sequence_calibrates_with_ecsv_log(tmp_path):
     assert np.allclose(calib, 4840.0)
 
 
+def test_calibration_sequence_optional_bias(tmp_path):
+    # a bias-less CMOS workflow: no master bias, but require_masters excludes it,
+    # so the group calibrates with bias treated as 0 (eloy call unchanged)
+    shape = (10, 10)
+    jd = Time("2026-03-04T00:00:00", format="isot").jd
+    masters = {
+        "mdark_B2.fits": (np.full(shape, 1.0, dtype=np.float32), "DARK", ""),
+        "mflat_R_B2.fits": (np.ones(shape, dtype=np.float32), "FLAT", "R"),
+    }
+    tm = Table(**_MCALIB_COLS)
+    for name, (data, typ, filt) in masters.items():
+        path = tmp_path / name
+        fits.writeto(path, data)
+        tm.add_row([str(path), "2026-03-04T00:00:00", jd, 2, typ, filt, -60.0, 10, 10])
+    logfile = tmp_path / "XX_mcalibs.ecsv"
+    tm.write(logfile, format="ascii.ecsv")
+
+    light = tmp_path / "light.fits"
+    h = fits.Header()
+    h["IMAGETYP"] = "Light Frame"
+    h["EXPTIME"] = 60.0
+    h["DATE-OBS"] = "2026-03-04T00:10:00"
+    h["FILTER"] = "R"
+    fits.writeto(light, np.full(shape, 5000.0, dtype=np.float32), h)
+
+    t = _science_table()
+    t["filename"] = [str(light)]
+    t["date_obs"] = ["2026-03-04T00:10:00"]
+    t["naxis1"] = [10]
+    t["naxis2"] = [10]
+    obsparam = {
+        "observatory_abbrv": "XX",
+        "exptime": "EXPTIME",
+        "date_obs": "DATE-OBS",
+        "filter": "FILTER",
+        "require_masters": ("dark", "flat"),  # no separate bias
+    }
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    files = pc_run.calibration_sequence(t, obsparam, logfile, outdir)
+
+    assert len(files) == 1
+    calib = fits.getdata(files[0])
+    # (5000 - (1 adu/s * 60 s + bias 0)) / flat 1 = 4940
+    assert np.allclose(calib, 4940.0)
+    # the absent bias is not stamped as provenance
+    assert "ZEROCOR" not in fits.getheader(files[0])
+    assert "DARKCOR" in fits.getheader(files[0])
+
+
+def test_calibration_sequence_still_strict_by_default(tmp_path, caplog):
+    # without require_masters, a missing bias still skips the group (unchanged)
+    shape = (10, 10)
+    jd = Time("2026-03-04T00:00:00", format="isot").jd
+    tm = Table(**_MCALIB_COLS)
+    for name, typ, filt in (
+        ("mdark_B2.fits", "DARK", ""),
+        ("mflat_R_B2.fits", "FLAT", "R"),
+    ):
+        path = tmp_path / name
+        fits.writeto(path, np.ones(shape, dtype=np.float32))
+        tm.add_row([str(path), "2026-03-04T00:00:00", jd, 2, typ, filt, -60.0, 10, 10])
+    logfile = tmp_path / "XX_mcalibs.ecsv"
+    tm.write(logfile, format="ascii.ecsv")
+
+    t = _science_table()
+    t["naxis1"] = [10]
+    t["naxis2"] = [10]
+    obsparam = {
+        "observatory_abbrv": "XX",
+        "exptime": "EXPTIME",
+        "date_obs": "DATE-OBS",
+        "filter": "FILTER",
+    }
+    with caplog.at_level(logging.WARNING, logger="phot_calib"):
+        files = pc_run.calibration_sequence(t, obsparam, logfile, tmp_path / "out")
+    assert files == []
+    assert any("no master bias" in r.message for r in caplog.records)
+
+
 class _FakeRocks:
     """Stand-in for the optional `rocks` dependency so target-name tests stay
     offline. `id(name)` returns (resolved, number); unknown names get

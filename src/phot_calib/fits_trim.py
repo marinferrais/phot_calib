@@ -16,13 +16,12 @@ import logging
 # Filesytem paths
 from pathlib import Path
 
-# FITS manipulation
-from astropy.io import fits
-
 # Plotting
 import matplotlib.pyplot as plt
-
 import numpy as np
+
+# FITS manipulation
+from astropy.io import fits
 
 # Image vizualization
 from eloy.viz import z_scale
