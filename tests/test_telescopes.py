@@ -16,11 +16,16 @@ from phot_calib.telescopes import (
 
 @pytest.fixture(autouse=True)
 def _isolate_user_config(monkeypatch, tmp_path):
-    """Never pick up a real ~/.config or env var, and start from a clean
-    registry cache so an override written in one test is not served stale."""
+    """Never pick up a real ~/.config or env var (phot_calib's or mophot's),
+    and start from a clean registry cache so an override written in one test is
+    not served stale."""
     monkeypatch.delenv(registry.ENV_VAR, raising=False)
+    monkeypatch.delenv(registry.MOPHOT_ENV_VAR, raising=False)
     monkeypatch.setattr(
         registry, "DEFAULT_USER_CONFIG", tmp_path / "no_such_observatories.toml"
+    )
+    monkeypatch.setattr(
+        registry, "MOPHOT_USER_CONFIG", tmp_path / "no_such_mophot.toml"
     )
     registry.clear_cache()
     yield
@@ -168,6 +173,41 @@ def test_missing_env_var_path_raises(monkeypatch, tmp_path):
     monkeypatch.setenv(registry.ENV_VAR, str(tmp_path / "missing.toml"))
     with pytest.raises(FileNotFoundError):
         resolve_obsparam(_header("RCOS", "ZWO ASI2600MM Pro"))
+
+
+def test_mophot_env_var_shared_fallback(tmp_path, monkeypatch):
+    # with no phot_calib config, fall back to mophot's env var: one file serves
+    # both pipelines (the schema is unified)
+    cfg = tmp_path / "mophot_observatories.toml"
+    cfg.write_text(_NEW_OBSERVATORY)
+    monkeypatch.setenv(registry.MOPHOT_ENV_VAR, str(cfg))
+    assert resolve_obsparam(_header("MyTel", "MyCamera"))["observatory_abbrv"] == "MO"
+
+
+def test_mophot_default_config_shared_fallback(tmp_path, monkeypatch):
+    cfg = tmp_path / "mophot_home.toml"
+    cfg.write_text("[observatory.W39]\npx_scale = 0.5\n")
+    monkeypatch.setattr(registry, "MOPHOT_USER_CONFIG", cfg)
+    registry.clear_cache()
+    assert resolve_obsparam(_header("RCOS", "ZWO ASI2600MM Pro"))["px_scale"] == 0.5
+
+
+def test_phot_calib_config_wins_over_mophot(tmp_path, monkeypatch):
+    # phot_calib's own env var takes precedence over mophot's shared fallback
+    phot = tmp_path / "phot.toml"
+    phot.write_text("[observatory.W39]\npx_scale = 0.111\n")
+    mophot = tmp_path / "mophot.toml"
+    mophot.write_text("[observatory.W39]\npx_scale = 0.999\n")
+    monkeypatch.setenv(registry.ENV_VAR, str(phot))
+    monkeypatch.setenv(registry.MOPHOT_ENV_VAR, str(mophot))
+    assert resolve_obsparam(_header("RCOS", "ZWO ASI2600MM Pro"))["px_scale"] == 0.111
+
+
+def test_missing_mophot_env_is_skipped_not_raised(tmp_path, monkeypatch):
+    # a stale MOPHOT_OBSERVATORIES must not make phot_calib error (it is
+    # mophot's variable); it falls through to the built-in registry
+    monkeypatch.setenv(registry.MOPHOT_ENV_VAR, str(tmp_path / "gone.toml"))
+    assert resolve_obsparam(_header("TRAPPIST", "FLI-New"))["observatory_abbrv"] == "TS"
 
 
 def test_example_config_validates():
