@@ -402,3 +402,24 @@ def make_mcalibs(
         plt.show()
 
     return tmcalib
+
+
+def run_masters(ctx, rec):
+    """Stage 3 — build (or reuse) the night's master calibrations per binning."""
+    twork = ctx.twork
+    if len(twork[twork["type"] != "LIGHT"]) == 0:
+        logger.info("No calibration frame to process")
+        return
+    for binning in set(twork["bin"]):
+        twork_b = twork[twork["bin"] == binning]
+        logger.info(f"Building B{binning} master calibrations...")
+        make_mcalibs(
+            twork_b,
+            ctx.obsparam,
+            ctx.logfile_mcalibs,
+            ctx.dir_datacalib,
+            nmin=ctx.options.nmin,
+            display=ctx.options.display,
+            max_age_days=ctx.options.max_master_age,
+        )
+    logger.info(f"Master calibrations built and logged to {ctx.logfile_mcalibs}")

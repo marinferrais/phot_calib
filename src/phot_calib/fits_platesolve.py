@@ -24,41 +24,21 @@ from astropy.io import fits
 from eloy import viz
 from tqdm.auto import tqdm
 
-# solving logic lives in the pure phot_calib.solve library; the historical
-# module-level names are kept as aliases so existing callers/tests still work.
-from phot_calib.solve.backends import (  # noqa: F401
-    _ASTROMETRY_SCALE_UPPER_ARCMIN,
+# solving logic lives in the pure phot_calib.solve library
+from phot_calib.solve.backends import (
     ASTROMETRY_NSTARS,
-    ASTROMETRY_SERIES,
-    DEFAULT_ASTROMETRY_CACHE,
-    FOOTPRINT_MARGIN,
-    FOV_QUERY_MARGIN,
-    SPARSIFY_SEP_PX,
+    astrometry_solve,
+    blind_solve,
     build_astrometry_solver,
-    suppress_output,
+    field_geometry,
+    field_setup,
 )
-from phot_calib.solve.backends import (
-    astrometry_scales as _astrometry_scales,  # noqa: F401
-)
-from phot_calib.solve.backends import (
-    astrometry_solve as _astrometry_solve,  # noqa: F401
-)
-from phot_calib.solve.backends import blind_solve as _blind_solve  # noqa: F401
-from phot_calib.solve.backends import field_geometry as _field_geometry  # noqa: F401
-from phot_calib.solve.backends import field_setup as _field_setup  # noqa: F401
-from phot_calib.solve.detect import detect_sources as _detect_sources  # noqa: F401
-from phot_calib.solve.refine import (  # noqa: F401
-    REFINE_MIN_STARS,
-    REFINE_TOL_PX,
-    check_wcs_quality,
-)
-from phot_calib.solve.refine import header_wcs_prior as _header_wcs_prior  # noqa: F401
-from phot_calib.solve.refine import refine_wcs as _refine_wcs  # noqa: F401
+from phot_calib.solve.detect import detect_sources
 from phot_calib.solve.refine import (
-    strip_wcs_keywords as _strip_wcs_keywords,  # noqa: F401
-)
-from phot_calib.solve.refine import (
-    wcs_quality_reason as _wcs_quality_reason,  # noqa: F401
+    header_wcs_prior,
+    refine_wcs,
+    strip_wcs_keywords,
+    wcs_quality_reason,
 )
 
 # pipeline-specific imports
@@ -192,8 +172,8 @@ def fits_platesolve(
         data = hdul[0].data
         header = hdul[0].header
     obsparam = resolve_obsparam(header, telescopes_path=telescopes_path)
-    all_radecs = _field_setup(data, header, obsparam, verbose=verbose)
-    center, pixel_scale, diagonal = _field_geometry(data, header, obsparam)
+    all_radecs = field_setup(data, header, obsparam, verbose=verbose)
+    center, pixel_scale, diagonal = field_geometry(data, header, obsparam)
 
     # build the astrometry.net solver once, sized to this field
     astro_solver = None
@@ -203,7 +183,7 @@ def fits_platesolve(
     def blind(coords, center, pixel_scale, diagonal, file):
         """Dispatch a blind solve on the selected backend."""
         if solver == "astrometry":
-            return _astrometry_solve(
+            return astrometry_solve(
                 astro_solver,
                 coords,
                 center.ra.deg,
@@ -212,7 +192,7 @@ def fits_platesolve(
                 max(1.0, diagonal),
                 file,
             )
-        return _blind_solve(coords, all_radecs, ncatalog, file)
+        return blind_solve(coords, all_radecs, ncatalog, file)
 
     reference_wcs = None  # freshest accepted solution, propagated to the next frame
     n_blind = n_refined = n_skipped = 0
@@ -244,11 +224,11 @@ def fits_platesolve(
                 # redo the field setup with this frame's own pointing; a per-frame
                 # pointing means the previous solution is not a valid prior
                 obsparam = resolve_obsparam(header, telescopes_path=telescopes_path)
-                all_radecs = _field_setup(data, header, obsparam, verbose=verbose)
-                center, pixel_scale, diagonal = _field_geometry(data, header, obsparam)
+                all_radecs = field_setup(data, header, obsparam, verbose=verbose)
+                center, pixel_scale, diagonal = field_geometry(data, header, obsparam)
                 reference_wcs = None
 
-            coords = _detect_sources(data, obsparam, n_detect, threshold, verbose=verbose)
+            coords = detect_sources(data, obsparam, n_detect, threshold, verbose=verbose)
             if len(coords) < 4:
                 logger.warning(f"Too few sources detected in {file} ({len(coords)}): skipping")
                 qc(file, len(coords), reason=f"only {len(coords)} sources detected")
@@ -259,7 +239,7 @@ def fits_platesolve(
             wcs = None
             refined = False
             if reference_wcs is not None:
-                wcs = _refine_wcs(reference_wcs, coords, all_radecs)
+                wcs = refine_wcs(reference_wcs, coords, all_radecs)
                 refined = wcs is not None
 
             # next: the frame's own approximate header WCS as prior (telescope
@@ -267,12 +247,12 @@ def fits_platesolve(
             # crowded fields where the blind quad search fails; a *wrong*
             # header WCS simply finds no matches and falls through to blind.
             if wcs is None:
-                header_wcs = _header_wcs_prior(header)
+                header_wcs = header_wcs_prior(header)
                 if header_wcs is not None:
-                    wcs = _refine_wcs(header_wcs, coords, all_radecs)
+                    wcs = refine_wcs(header_wcs, coords, all_radecs)
                     if wcs is not None:
                         # second pass from the fitted solution tightens the fit
-                        wcs = _refine_wcs(wcs, coords, all_radecs) or wcs
+                        wcs = refine_wcs(wcs, coords, all_radecs) or wcs
                     refined = wcs is not None
 
             # blind fallback (first frame, or refine did not find enough matches)
@@ -284,7 +264,7 @@ def fits_platesolve(
                     n_skipped += 1
                     continue
 
-            rms_total, n_matches, reason = _wcs_quality_reason(
+            rms_total, n_matches, reason = wcs_quality_reason(
                 wcs, coords, all_radecs, verbose=verbose
             )
             # a refine can produce a bad WCS after a real field shift; retry blind
@@ -292,7 +272,7 @@ def fits_platesolve(
             if reason is not None and refined:
                 wcs_blind = blind(coords, center, pixel_scale, diagonal, file)
                 if wcs_blind is not None:
-                    rms_b, nm_b, reason_b = _wcs_quality_reason(
+                    rms_b, nm_b, reason_b = wcs_quality_reason(
                         wcs_blind, coords, all_radecs, verbose=verbose
                     )
                     if reason_b is None:
@@ -330,7 +310,7 @@ def fits_platesolve(
 
             # accept: replace any prior WCS representation with the new one,
             # then stamp solve provenance, and propagate it to the next frame
-            _strip_wcs_keywords(hdul[0].header)
+            strip_wcs_keywords(hdul[0].header)
             hdul[0].header.update(wcs.to_header())
             hdul[0].header["PLTSOLVD"] = (True, "Plate-solved by phot_calib")
             hdul[0].header["WCSSOLVR"] = (solver, "Blind-solve backend")

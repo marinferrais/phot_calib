@@ -13,7 +13,17 @@ import numpy as np
 import pytest
 from astropy.wcs import WCS
 
-from phot_calib import fits_platesolve as fp
+from phot_calib.solve.backends import (
+    astrometry_scales,
+    astrometry_solve,
+    build_astrometry_solver,
+)
+from phot_calib.solve.detect import detect_sources
+from phot_calib.solve.refine import (
+    header_wcs_prior,
+    refine_wcs,
+    wcs_quality_reason,
+)
 
 
 def _block(img, r, c, size_r, size_c, value):
@@ -32,7 +42,7 @@ def test_detect_sources_rejects_saturated_and_elongated():
     _block(img, 168, 38, 3, 12, 400.0)  # elongated streak
 
     obsparam = {"saturated": 52000}
-    coords = fp._detect_sources(img, obsparam, nstars=10, threshold=20)
+    coords = detect_sources(img, obsparam, nstars=10, threshold=20)
 
     # only the three round, unsaturated stars survive
     assert len(coords) == 3
@@ -45,7 +55,7 @@ def test_detect_sources_caps_at_nstars():
     img = np.zeros((200, 200), dtype=np.float32)
     for i in range(6):
         _block(img, 20 + i * 25, 20 + i * 25, 5, 5, 100.0 + i)
-    coords = fp._detect_sources(img, {}, nstars=3, threshold=20)
+    coords = detect_sources(img, {}, nstars=3, threshold=20)
     assert len(coords) == 3
 
 
@@ -71,7 +81,7 @@ def test_refine_wcs_recovers_from_small_shift():
     # prior is offset by ~2.8 px (< REFINE_TOL_PX): refine should recover it
     prior = _make_wcs(crpix=(102.0, 102.0))
 
-    refined = fp._refine_wcs(prior, coords, all_radecs)
+    refined = refine_wcs(prior, coords, all_radecs)
 
     assert refined is not None
     x, y = refined.wcs_world2pix(all_radecs[:, 0], all_radecs[:, 1], 0)
@@ -84,12 +94,12 @@ def test_refine_wcs_returns_none_when_prior_too_far():
     coords, all_radecs = _catalog(true_wcs)
     # prior offset by ~140 px: no sources match, caller should fall back to blind
     prior = _make_wcs(crpix=(200.0, 200.0))
-    assert fp._refine_wcs(prior, coords, all_radecs) is None
+    assert refine_wcs(prior, coords, all_radecs) is None
 
 
 def test_header_wcs_prior_extracts_celestial_wcs():
     header = _make_wcs().to_header()
-    prior = fp._header_wcs_prior(header)
+    prior = header_wcs_prior(header)
     assert prior is not None
     assert prior.has_celestial
 
@@ -99,7 +109,7 @@ def test_header_wcs_prior_none_without_wcs():
 
     header = fits.Header()
     header["EXPTIME"] = 60.0
-    assert fp._header_wcs_prior(header) is None
+    assert header_wcs_prior(header) is None
 
 
 def test_refine_from_header_wcs_prior_recovers_solution():
@@ -109,11 +119,11 @@ def test_refine_from_header_wcs_prior_recovers_solution():
     coords, all_radecs = _catalog(true_wcs)
     header = _make_wcs(crpix=(102.0, 102.0)).to_header()
 
-    prior = fp._header_wcs_prior(header)
-    refined = fp._refine_wcs(prior, coords, all_radecs)
+    prior = header_wcs_prior(header)
+    refined = refine_wcs(prior, coords, all_radecs)
 
     assert refined is not None
-    _, n_matches, reason = fp._wcs_quality_reason(refined, coords, all_radecs)
+    _, n_matches, reason = wcs_quality_reason(refined, coords, all_radecs)
     assert reason is None
     assert n_matches == len(coords)
 
@@ -121,7 +131,7 @@ def test_refine_from_header_wcs_prior_recovers_solution():
 def test_wcs_quality_reason_passes_for_consistent_wcs():
     true_wcs = _make_wcs()
     coords, all_radecs = _catalog(true_wcs)
-    rms, n_matches, reason = fp._wcs_quality_reason(true_wcs, coords, all_radecs)
+    rms, n_matches, reason = wcs_quality_reason(true_wcs, coords, all_radecs)
     assert reason is None
     assert n_matches == len(coords)
     assert rms < 0.1
@@ -132,7 +142,7 @@ def test_wcs_quality_reason_flags_wrong_wcs():
     coords, all_radecs = _catalog(true_wcs)
     # a WCS pointing elsewhere on the sky: sources land nowhere near the catalog
     wrong = _make_wcs(crval=(200.0, -10.0))
-    _, n_matches, reason = fp._wcs_quality_reason(wrong, coords, all_radecs)
+    _, n_matches, reason = wcs_quality_reason(wrong, coords, all_radecs)
     assert reason is not None
     assert n_matches == 0
 
@@ -212,16 +222,16 @@ def fake_astrometry(monkeypatch):
 
 
 def test_astrometry_scales_brackets_field():
-    assert fp._astrometry_scales(22) == [5, 6, 7]
-    assert fp._astrometry_scales(1.0) == [0, 1]  # below the smallest index
-    assert fp._astrometry_scales(5000) == [18, 19]  # above the largest index
+    assert astrometry_scales(22) == [5, 6, 7]
+    assert astrometry_scales(1.0) == [0, 1]  # below the smallest index
+    assert astrometry_scales(5000) == [18, 19]  # above the largest index
 
 
 def test_astrometry_solve_returns_wcs_and_passes_hints(fake_astrometry):
     true_wcs = _make_wcs()
     coords, _ = _catalog(true_wcs)
     solver = _StubSolver(_Solution(true_wcs))
-    wcs = fp._astrometry_solve(solver, coords, 150.0, 30.0, 1.28, 1.0, "f.fits")
+    wcs = astrometry_solve(solver, coords, 150.0, 30.0, 1.28, 1.0, "f.fits")
     assert wcs is true_wcs
     _, size_hint, pos_hint = solver.calls[0]
     # size hint brackets the known pixel scale by +-20%
@@ -233,7 +243,7 @@ def test_astrometry_solve_returns_wcs_and_passes_hints(fake_astrometry):
 def test_astrometry_solve_returns_none_without_match(fake_astrometry):
     coords, _ = _catalog(_make_wcs())
     solver = _StubSolver(_Solution(None))
-    assert fp._astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
+    assert astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
 
 
 def test_astrometry_solve_swallows_solver_error(fake_astrometry, caplog):
@@ -242,12 +252,12 @@ def test_astrometry_solve_swallows_solver_error(fake_astrometry, caplog):
     coords, _ = _catalog(_make_wcs())
     solver = _StubSolver(exc=RuntimeError("boom"))
     with caplog.at_level(logging.ERROR, logger="phot_calib"):
-        assert fp._astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
+        assert astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
     assert any("boom" in r.message for r in caplog.records)
 
 
 def test_build_astrometry_solver_uses_bracketing_scales(fake_astrometry, tmp_path):
-    solver = fp.build_astrometry_solver(field_arcmin=22, cache_dir=tmp_path)
+    solver = build_astrometry_solver(field_arcmin=22, cache_dir=tmp_path)
     # the Solver was built from series_5200 index files at the bracketing scales
     assert solver.index_files == ("idx", [5, 6, 7], str(tmp_path))
 
@@ -255,4 +265,4 @@ def test_build_astrometry_solver_uses_bracketing_scales(fake_astrometry, tmp_pat
 def test_build_astrometry_solver_missing_package(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "astrometry", None)  # -> ImportError
     with pytest.raises(RuntimeError, match="astrometry"):
-        fp.build_astrometry_solver(22, tmp_path)
+        build_astrometry_solver(22, tmp_path)

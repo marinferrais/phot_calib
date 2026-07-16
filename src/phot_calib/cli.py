@@ -5,16 +5,20 @@ library modules. Homogeneous with mophot's CLI grammar:
 
     pc run listraw.txt              all nights listed in the file
     pc run <night_dir>              a single night, no list file needed
+    pc ingest|trim|masters|calibrate|platesolve|report <night_dir>
+                                    run one stage (ingest/trim re-run first
+                                    where needed; earlier products reused)
+    pc status <night_dir>           manifest summary
     pc init-config [pc_calib.toml]  write a template run config
-    pc log|trim|platesolve ...      the standalone tools (same args as the
-                                    pc_log / pc_trim / pc_platesolve aliases)
+    pc log <dir>                    the standalone FITS-log tool
     common: -v (DEBUG console), --set section.key=value, -t/--telescopes FILE
 
 ``pc run`` reads an optional run config (``-c/--config``, else a
 ``pc_calib.toml`` next to the list file / night dir), applies ``--set``
 overrides, and keeps a few common toggles as flags. The historical console
-scripts (``pc_run``, ``pc_log``, ``pc_trim``, ``pc_platesolve``) remain as
-aliases with their full flag sets.
+scripts remain: ``pc_run`` is a thin alias of ``pc run`` (legacy flags
+translated); ``pc_log``, ``pc_trim`` and ``pc_platesolve`` are the standalone
+per-file tools with their own flag sets.
 """
 
 import argparse
@@ -28,12 +32,24 @@ from phot_calib.manifest import MANIFEST_NAME, Manifest
 
 DEFAULT_CONFIG_NAME = "pc_calib.toml"
 
+# the per-stage subcommands, in pipeline order (pc_run.ALL_STAGES)
+STAGE_NAMES = ("ingest", "trim", "masters", "calibrate", "platesolve", "report")
+
+_STAGE_HELP = {
+    "ingest": "stage 1: scan headers, night table, year log",
+    "trim": "stage 2: overscan-trimmed working copies",
+    "masters": "stage 3: build/reuse master bias/dark/flat",
+    "calibrate": "stage 4: calibrate the science frames per group",
+    "platesolve": "stage 5: solve WCS of the calibrated frames (implies -ps)",
+    "report": "stage 6: calibrated-data log + night video",
+}
+
 # subcommands handed verbatim to the standalone tools' own parsers, so their
-# flags and --help stay the single source of truth
+# flags and --help stay the single source of truth. (trim/platesolve are
+# stage subcommands now; the per-file tools keep their pc_trim /
+# pc_platesolve aliases.)
 _DELEGATED = {
     "log": ("phot_calib.fits_log", "Write the FITS log of a directory"),
-    "trim": ("phot_calib.fits_trim", "Trim the overscan sections of FITS images"),
-    "platesolve": ("phot_calib.fits_platesolve", "Plate-solve FITS images"),
 }
 
 
@@ -53,7 +69,9 @@ def main(argv=None) -> int:
         return _init_config(args.path)
     if args.command == "status":
         return _status(args.night)
-    return _run(args)
+    if args.command in STAGE_NAMES:
+        return _run(args, only=args.command)
+    return _run(args, only=None)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -78,25 +96,58 @@ def _build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="print a night's manifest summary")
     p_status.add_argument("night", help="night directory (the dataraw or datacalib one)")
 
-    p_run = sub.add_parser("run", help="calibrate the listed nights (or one night directory)")
-    p_run.add_argument(
+    # flags shared by `pc run` and the per-stage subcommands
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
         "target",
         help="listraw file (one night folder name per line, # comments) "
         "or a single night directory",
     )
-    p_run.add_argument(
+    common.add_argument(
         "-c",
         "--config",
         help="run-config TOML (default: pc_calib.toml next to the target, when present)",
         default=None,
     )
-    p_run.add_argument(
+    common.add_argument(
         "--set",
         dest="sets",
         action="append",
         default=[],
         metavar="SECTION.KEY=VALUE",
         help="override any config key (repeatable), e.g. --set platesolve.solver=astrometry",
+    )
+    common.add_argument(
+        "-d",
+        "--display",
+        action="store_true",
+        help="display the master calibration frames",
+    )
+    common.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help="prompt to inspect/skip frames with an unreliable WCS",
+    )
+    common.add_argument(
+        "-t",
+        "--telescopes",
+        default=None,
+        help="user observatory TOML (overrides $PHOT_CALIB_TELESCOPES and "
+        "~/.config/phot_calib/observatories.toml)",
+    )
+    common.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="DEBUG on the console (INFO is already shown by default)",
+    )
+
+    p_run = sub.add_parser(
+        "run",
+        parents=[common],
+        help="calibrate the listed nights (or one night directory)",
     )
     p_run.add_argument(
         "-ps",
@@ -108,32 +159,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-video",
         action="store_true",
         help="skip the night MP4 (same as --set run.video=false)",
-    )
-    p_run.add_argument(
-        "-d",
-        "--display",
-        action="store_true",
-        help="display the master calibration frames",
-    )
-    p_run.add_argument(
-        "-i",
-        "--interactive",
-        action="store_true",
-        help="prompt to inspect/skip frames with an unreliable WCS",
-    )
-    p_run.add_argument(
-        "-t",
-        "--telescopes",
-        default=None,
-        help="user observatory TOML (overrides $PHOT_CALIB_TELESCOPES and "
-        "~/.config/phot_calib/observatories.toml)",
-    )
-    p_run.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="DEBUG on the console (INFO is already shown by default)",
     )
     p_run.add_argument(
         "--force",
@@ -148,6 +173,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="skip the expensive stages before this one, reusing their "
         "products from disk (ingest and trim always run)",
     )
+
+    for name in STAGE_NAMES:
+        p_stage = sub.add_parser(name, parents=[common], help=_STAGE_HELP[name])
+        if name == "report":
+            # the only stage that makes a video; keep the common --no-video
+            # toggle here (other stages use --set run.video=false)
+            p_stage.add_argument(
+                "--no-video",
+                action="store_true",
+                help="skip the night MP4 (same as --set run.video=false)",
+            )
+
     return parser
 
 
@@ -161,7 +198,7 @@ def _init_config(path) -> int:
     return 0
 
 
-def _run(args) -> int:
+def _run(args, only=None) -> int:
     target = Path(args.target).resolve()
     if not target.exists():
         print(f"pc: no such file or directory: {target}", file=sys.stderr)
@@ -179,10 +216,10 @@ def _run(args) -> int:
         print(f"pc: {exc}", file=sys.stderr)
         return 2
 
-    # explicit toggles win over config file and --set
-    if args.plate_solve:
+    # explicit toggles win over config file and --set (run-only flags)
+    if getattr(args, "plate_solve", False):
         cfg.run.plate_solve = True
-    if args.no_video:
+    if getattr(args, "no_video", False):
         cfg.run.video = False
 
     nights = [target] if target.is_dir() else pc_run.read_listraw(target)
@@ -193,8 +230,9 @@ def _run(args) -> int:
         interactive=args.interactive,
         telescopes_path=args.telescopes,
         verbosity=1 + args.verbose,
-        force=args.force,
-        from_stage=args.from_stage,
+        force=getattr(args, "force", False),
+        from_stage=getattr(args, "from_stage", None),
+        only_stage=only,
         **cfg.run_kwargs(),
     )
     return 1 if failed else 0

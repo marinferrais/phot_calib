@@ -80,31 +80,38 @@ myobservatory/
 #2026-03-09
 ```
 
-3. Run the pipeline with the `pc_run` command installed by the package
+3. Run the pipeline with the `pc` command installed by the package
 (change <path_to> to where phot_calib is cloned):
 ```bash
-uv run --project <path_to>/phot_calib pc_run listraw.txt
+uv run --project <path_to>/phot_calib pc run listraw.txt
 ```
 
 To make the commands available everywhere without `uv run --project`, install
 the package as a uv tool:
 ```bash
 uv tool install <path_to>/phot_calib
-pc_run listraw.txt
+pc run listraw.txt
 ```
 
 If one night fails, the error is logged and the remaining nights are still
 processed; a summary of failed nights is printed at the end (and the command
 exits non-zero).
 
-The same pipeline is also available through the unified `pc` command, which
-adds an optional per-run TOML config (grammar shared with mophot):
+The `pc` command (grammar shared with mophot) also runs single stages and
+reads an optional per-run TOML config:
 ```text
 pc run listraw.txt          all listed nights
 pc run <night_dir>          a single night, no list file needed
+pc ingest|trim|masters|calibrate|platesolve|report <night_dir>
+                            run one stage (ingest/trim re-run first where
+                            needed; earlier products are reused from disk)
+pc status <night_dir>       manifest summary
 pc init-config              write a template pc_calib.toml
-pc log|trim|platesolve ...  the standalone tools
+pc log <dir>                the standalone FITS-log tool
 ```
+The historical `pc_run` command remains as a thin alias of `pc run` — its
+legacy flags are translated to `--set` overrides, and like `pc run` it now
+also picks up a `pc_calib.toml` sitting next to the target.
 `pc run` reads a `pc_calib.toml` sitting next to the list file / night
 directory (or an explicit `-c FILE`), and any key can be overridden on the
 command line with `--set section.key=value` (repeatable), e.g.:
@@ -128,7 +135,9 @@ pc run --from report <night_dir>        # only rebuild the log/video
 pc status <night_dir>                   # what happened, per stage
 ```
 
-The helper tools are installed alongside the pipeline (all accept `--help`):
+The standalone per-file tools are installed alongside the pipeline (all
+accept `--help`; note `pc trim`/`pc platesolve` are the per-*night* stage
+subcommands above, while these operate on explicit files):
 ```text
 pc_log <dir>              Write the FITS log of a directory
 pc_trim -t <trim> <files> Trim the overscan sections of FITS images
