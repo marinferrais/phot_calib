@@ -11,6 +11,9 @@ from photsuite_core import naming
 
 from phot_calib import pc_run
 from phot_calib.fits_log import get_date
+from phot_calib.naming import target_dirname
+from phot_calib.steps import masters
+from phot_calib.steps.calibrate import calibration_sequence
 
 
 def test_get_date_assigns_morning_to_previous_night():
@@ -40,13 +43,13 @@ def _mcalib_table(tmp_path):
 
 def test_get_mcalib_picks_nearest_in_time(tmp_path):
     t = _mcalib_table(tmp_path)
-    selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00")
+    selected = masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00")
     assert selected == str(tmp_path / "new_bias.fits")
 
 
 def test_get_mcalib_returns_none_without_match(tmp_path):
     t = _mcalib_table(tmp_path)
-    assert pc_run.get_mcalib(t, "DARK", 1, "2026-03-04T00:00:00") is None
+    assert masters.get_mcalib(t, "DARK", 1, "2026-03-04T00:00:00") is None
 
 
 def test_get_mcalib_warns_when_master_is_stale(tmp_path, caplog):
@@ -54,7 +57,7 @@ def test_get_mcalib_warns_when_master_is_stale(tmp_path, caplog):
     t = _mcalib_table(tmp_path)
     t = t[t["filename"] == str(tmp_path / "old_bias.fits")]
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14)
+        selected = masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14)
     assert selected == str(tmp_path / "old_bias.fits")
     assert any("Nearest master BIAS" in r.message for r in caplog.records)
 
@@ -62,7 +65,7 @@ def test_get_mcalib_warns_when_master_is_stale(tmp_path, caplog):
 def test_get_mcalib_no_warning_when_master_is_fresh(tmp_path, caplog):
     t = _mcalib_table(tmp_path)
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14)
+        masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14)
     assert not any("Nearest master" in r.message for r in caplog.records)
 
 
@@ -71,7 +74,7 @@ def test_get_mcalib_skips_masters_missing_on_disk(tmp_path, caplog):
     t = _mcalib_table(tmp_path)
     (tmp_path / "new_bias.fits").unlink()
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=1000)
+        selected = masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=1000)
     assert selected == str(tmp_path / "old_bias.fits")
     assert any("missing on disk" in r.message for r in caplog.records)
 
@@ -81,7 +84,7 @@ def test_get_mcalib_all_masters_missing_returns_none(tmp_path, caplog):
     (tmp_path / "old_bias.fits").unlink()
     (tmp_path / "new_bias.fits").unlink()
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00")
+        selected = masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00")
     assert selected is None
     assert any("All master BIAS" in r.message for r in caplog.records)
 
@@ -89,7 +92,7 @@ def test_get_mcalib_all_masters_missing_returns_none(tmp_path, caplog):
 def test_edit_header_translates_imagetyp_and_stamps_provenance():
     h = fits.Header()
     h["IMAGETYP"] = "Bias Frame"
-    out = pc_run.edit_header(h, n=5, mbias_file="mbias_B1.fits")
+    out = masters.edit_header(h, n=5, mbias_file="mbias_B1.fits")
     assert out["IMAGETYP"] == "BIAS"
     assert out["NCOMBINE"] == 5
     assert "ZEROCOR" in out
@@ -148,7 +151,7 @@ def test_update_mcalibs_backfills_readoutm_column(caplog):
     t = Table(**_MCALIB_COLS)
     obsparam = dict(_OBSPARAM, readoutm="READOUTM")
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        t = pc_run.update_mcalibs(t, "mbias_B2.fits", _master_header("2MHz"), obsparam)
+        t = masters.update_mcalibs(t, "mbias_B2.fits", _master_header("2MHz"), obsparam)
     assert "readoutm" in t.colnames
     assert t["readoutm"][0] == "2MHz"
     assert any("readoutm" in r.message for r in caplog.records)
@@ -159,7 +162,7 @@ def test_update_mcalibs_survives_removed_readoutm_key():
     names = _MCALIB_COLS["names"] + ("readoutm",)
     dtypes = _MCALIB_COLS["dtype"] + ("U10",)
     t = Table(names=names, dtype=dtypes)
-    t = pc_run.update_mcalibs(t, "mbias_B2.fits", _master_header(), _OBSPARAM)
+    t = masters.update_mcalibs(t, "mbias_B2.fits", _master_header(), _OBSPARAM)
     assert t["readoutm"][0] == ""
 
 
@@ -168,7 +171,7 @@ def test_get_mcalib_rejects_shape_mismatch(tmp_path, caplog):
     t["naxis1"] = [2048, 2048]
     t["naxis2"] = [2048, 2048]
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", naxis=(1024, 1024))
+        selected = masters.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", naxis=(1024, 1024))
     assert selected is None
     assert any("none match the science frame size" in r.message for r in caplog.records)
 
@@ -178,7 +181,7 @@ def test_get_mcalib_prefers_matching_shape(tmp_path):
     # the nearest-in-time master has the wrong size; the older one matches
     t["naxis1"] = [1024, 2048]
     t["naxis2"] = [1024, 2048]
-    selected = pc_run.get_mcalib(
+    selected = masters.get_mcalib(
         t, "BIAS", 1, "2026-03-04T00:00:00", naxis=(1024, 1024), max_age_days=1000
     )
     assert selected == str(tmp_path / "old_bias.fits")
@@ -198,9 +201,7 @@ def _science_table():
 def test_calibration_sequence_missing_mcalibs_log(tmp_path, caplog):
     # first-ever night with only science frames: no mcalibs log exists yet
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        files = pc_run.calibration_sequence(
-            _science_table(), {}, tmp_path / "none_mcalibs.ecsv", tmp_path
-        )
+        files = calibration_sequence(_science_table(), {}, tmp_path / "none_mcalibs.ecsv", tmp_path)
     assert files == []
     assert any("no master calibration log" in r.message for r in caplog.records)
 
@@ -221,9 +222,7 @@ def test_calibration_sequence_migrates_legacy_rst_log(tmp_path, caplog):
     tm.write(tmp_path / "XX_mcalibs.log", format="ascii.rst")
 
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        files = pc_run.calibration_sequence(
-            _science_table(), {}, tmp_path / "XX_mcalibs.ecsv", tmp_path
-        )
+        files = calibration_sequence(_science_table(), {}, tmp_path / "XX_mcalibs.ecsv", tmp_path)
 
     # no bias/dark in the log -> strict policy skip, but no crash
     assert files == []
@@ -239,7 +238,7 @@ def test_read_mcalibs_migrates_legacy_rst(tmp_path):
     tm["filter"] = ["", "R"]  # blank comes back masked from RST
     tm.write(tmp_path / "XX_mcalibs.log", format="ascii.rst")
 
-    t = pc_run.read_mcalibs(tmp_path / "XX_mcalibs.ecsv")
+    t = masters.read_mcalibs(tmp_path / "XX_mcalibs.ecsv")
 
     assert t is not None
     # masked "no filter" entries are normalized to empty strings
@@ -247,7 +246,7 @@ def test_read_mcalibs_migrates_legacy_rst(tmp_path):
 
 
 def test_read_mcalibs_returns_none_without_any_log(tmp_path):
-    assert pc_run.read_mcalibs(tmp_path / "XX_mcalibs.ecsv") is None
+    assert masters.read_mcalibs(tmp_path / "XX_mcalibs.ecsv") is None
 
 
 def test_run_nights_isolates_failures(monkeypatch, caplog):
@@ -331,7 +330,7 @@ def test_calibration_sequence_calibrates_with_ecsv_log(tmp_path):
     outdir = tmp_path / "out"
     outdir.mkdir()
 
-    files = pc_run.calibration_sequence(t, obsparam, logfile, outdir)
+    files = calibration_sequence(t, obsparam, logfile, outdir)
 
     assert len(files) == 1
     calib = fits.getdata(files[0])
@@ -379,7 +378,7 @@ def test_calibration_sequence_optional_bias(tmp_path):
     outdir = tmp_path / "out"
     outdir.mkdir()
 
-    files = pc_run.calibration_sequence(t, obsparam, logfile, outdir)
+    files = calibration_sequence(t, obsparam, logfile, outdir)
 
     assert len(files) == 1
     calib = fits.getdata(files[0])
@@ -415,7 +414,7 @@ def test_calibration_sequence_still_strict_by_default(tmp_path, caplog):
         "filter": "FILTER",
     }
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        files = pc_run.calibration_sequence(t, obsparam, logfile, tmp_path / "out")
+        files = calibration_sequence(t, obsparam, logfile, tmp_path / "out")
     assert files == []
     assert any("no master bias" in r.message for r in caplog.records)
 
@@ -435,32 +434,32 @@ class _FakeRocks:
 def test_target_dirname_numbered_uses_number(monkeypatch):
     # the OBJECT header carries a zero-padded number; rocks resolves it
     monkeypatch.setattr(naming, "rocks", _FakeRocks({"00466": ("Tisiphone", 466)}))
-    assert pc_run.target_dirname("00466") == "466"
+    assert target_dirname("00466") == "466"
 
 
 def test_target_dirname_unnumbered_strips_space(monkeypatch):
     # unnumbered object: keep the provisional designation, drop the space
     monkeypatch.setattr(naming, "rocks", _FakeRocks({"2005 GN59": ("2005 GN59", float("nan"))}))
-    assert pc_run.target_dirname("2005 GN59") == "2005GN59"
+    assert target_dirname("2005 GN59") == "2005GN59"
 
 
 def test_target_dirname_comet_strips_leading_zeros(monkeypatch):
     # the comet branch never consults rocks
     monkeypatch.setattr(naming, "rocks", _FakeRocks({}))
-    assert pc_run.target_dirname("0010P") == "10P"
+    assert target_dirname("0010P") == "10P"
 
 
 def test_target_dirname_unresolved_falls_back_to_object(monkeypatch):
     # a target rocks cannot identify (e.g. a GRB) keeps its raw OBJECT string
     monkeypatch.setattr(naming, "rocks", _FakeRocks({}))
-    assert pc_run.target_dirname("GRB260706A") == "GRB260706A"
+    assert target_dirname("GRB260706A") == "GRB260706A"
 
 
 def test_target_dirname_without_rocks(monkeypatch):
     # rocks not installed: non-comet targets fall back to the raw OBJECT
     monkeypatch.setattr(naming, "rocks", None)
-    assert pc_run.target_dirname("00466") == "00466"
-    assert pc_run.target_dirname("0010P") == "10P"  # comet branch still works
+    assert target_dirname("00466") == "00466"
+    assert target_dirname("0010P") == "10P"  # comet branch still works
 
 
 def test_update_mcalibs_never_truncates_long_paths():
@@ -468,7 +467,7 @@ def test_update_mcalibs_never_truncates_long_paths():
     # (update_mcalibs vstacks so string columns widen to the data)
     t = Table(**_MCALIB_COLS)
     long_path = "d" * 250 + "/mbias_B2.fits"
-    t = pc_run.update_mcalibs(t, long_path, _master_header(), _OBSPARAM)
+    t = masters.update_mcalibs(t, long_path, _master_header(), _OBSPARAM)
     assert t["filename"][0] == long_path
 
 

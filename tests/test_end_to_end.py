@@ -211,3 +211,39 @@ def test_batch_exit_code_reports_failed_night(synthetic_obs):
     listraw.write_text("no_such_night\n")
 
     assert cli.main(["run", "--no-video", "-t", str(obs_toml), str(listraw)]) == 1
+
+
+def test_stage_subcommands_run_one_stage_at_a_time(synthetic_obs):
+    """The per-stage subcommands (§9): each runs its stage alone (ingest/trim
+    re-run first where needed), reusing the earlier products from disk, and
+    updates only its own manifest record."""
+    root, obs_toml = synthetic_obs
+    night = root / "obs" / "dataraw" / "20260304"
+    _make_night(night, "2026-03-04")
+    calib = root / "obs" / "datacalib" / "20260304"
+    manifest_path = calib / "manifest.json"
+
+    def steps():
+        return json.loads(manifest_path.read_text(encoding="utf-8"))["steps"]
+
+    # ingest alone: only ingest is recorded, nothing downstream ran
+    assert cli.main(["ingest", "-t", str(obs_toml), str(night)]) == 0
+    assert steps()["ingest"]["status"] == "done"
+    assert "masters" not in steps()
+
+    # masters alone (ingest + trim re-run first to rebuild the state)
+    assert cli.main(["masters", "-t", str(obs_toml), str(night)]) == 0
+    assert steps()["masters"]["status"] == "done"
+    assert (calib / "mbias_B1.fits").is_file()
+    assert "calibrate" not in steps()  # not touched by `pc masters`
+
+    # calibrate alone: the three lights land in the per-target folder
+    assert cli.main(["calibrate", "-t", str(obs_toml), str(night)]) == 0
+    assert steps()["calibrate"]["status"] == "done"
+    target_dir = calib / "TestField_SY_2026-03-04_R"
+    assert len(list(target_dir.glob("SY_*.fits"))) == 3
+
+    # report alone, with --no-video honoured on the stage subcommand
+    assert cli.main(["report", "--no-video", "-t", str(obs_toml), str(night)]) == 0
+    assert steps()["report"]["status"] == "done"
+    assert steps()["report"]["metrics"]["video"] is False

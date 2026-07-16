@@ -135,9 +135,46 @@ def test_status_without_manifest_exits_2(tmp_path, capsys):
 
 
 def test_delegates_to_standalone_tools(monkeypatch):
-    from phot_calib import fits_trim
+    from phot_calib import fits_log
 
     seen = []
-    monkeypatch.setattr(fits_trim, "cli", lambda argv=None: seen.append(argv) or 0)
-    assert cli.main(["trim", "-t", "8", "x.fits"]) == 0
-    assert seen == [["-t", "8", "x.fits"]]
+    monkeypatch.setattr(fits_log, "cli", lambda argv=None: seen.append(argv) or 0)
+    assert cli.main(["log", "somedir"]) == 0
+    assert seen == [["somedir"]]
+
+
+def test_stage_subcommand_runs_single_stage(tmp_path, capture_run):
+    night = tmp_path / "n"
+    night.mkdir()
+
+    assert cli.main(["masters", str(night)]) == 0
+
+    _, kwargs = capture_run[0]
+    assert kwargs["only_stage"] == "masters"
+    assert kwargs["from_stage"] is None
+    assert kwargs["force"] is False
+
+
+def test_run_passes_no_only_stage(tmp_path, capture_run):
+    night = tmp_path / "n"
+    night.mkdir()
+    assert cli.main(["run", str(night)]) == 0
+    _, kwargs = capture_run[0]
+    assert kwargs["only_stage"] is None
+
+
+def test_pc_run_alias_translates_legacy_flags(tmp_path, capture_run):
+    """The historical pc_run command is a thin alias of `pc run`: its legacy
+    flags become --set overrides of the unified CLI."""
+    night = tmp_path / "n"
+    night.mkdir()
+
+    code = pc_run.cli(["-ps", "--nmin", "7", "-sm", "--fps", "9", "--no-video", str(night)])
+
+    assert code == 0
+    _, kwargs = capture_run[0]
+    assert kwargs["plate_solve"] is True
+    assert kwargs["nmin"] == 7
+    assert kwargs["safe_mode"] is True
+    assert kwargs["fps"] == 9
+    assert kwargs["video"] is False

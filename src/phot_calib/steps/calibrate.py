@@ -6,6 +6,7 @@ master is missing.
 """
 
 import logging
+from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
@@ -143,3 +144,94 @@ def calibration_sequence(
         files_calib.append(calibname)
 
     return files_calib
+
+
+def reload_calibrated(tprod_path):
+    """Rebuild the per-group calibrated-file lists from a previous run's night
+    table (its ``file_calib`` column), or None when no usable table exists."""
+    from astropy.io import ascii
+
+    from phot_calib.steps.masters import _absolutize_paths
+
+    tprod_path = Path(tprod_path)
+    if not tprod_path.is_file():
+        return None
+    t = ascii.read(tprod_path, format="ecsv")
+    if "file_calib" not in t.colnames:
+        return None
+    col = t["file_calib"]
+    if hasattr(col, "filled"):  # ECSV reads empty strings back as masked
+        col = col.filled("")
+    root = tprod_path.parents[2]  # <obs>/datacalib/<night>/<table> -> <obs>
+    groups = {}
+    for entry in col:
+        entry = str(entry).strip()
+        if not entry:
+            continue
+        path = Path(_absolutize_paths([entry], root)[0])
+        if path.is_file():
+            groups.setdefault(path.parent, []).append(path)
+    return [sorted(files) for _, files in sorted(groups.items())]
+
+
+def run_calibrate(ctx, rec):
+    """Stage 4 — calibrate the science frames per target/filter/binning group
+    and persist the per-frame night table (DESIGN.md §4.4)."""
+    from phot_calib import logs
+    from phot_calib.naming import target_dirname
+    from phot_calib.steps.masters import _relativize_paths
+
+    traw, twork = ctx.traw, ctx.twork
+    traw["file_calib"] = np.array([""] * len(traw), dtype=object)
+    rec["groups"] = []
+    sci_mask = np.asarray(twork["type"] == "LIGHT")
+    for binning in set(twork["bin"][sci_mask]):
+        bin_mask = sci_mask & (twork["bin"] == binning)
+        for filter_name in set(twork["filter"][bin_mask]):
+            filt_mask = bin_mask & (twork["filter"] == filter_name)
+            for obj in set(twork["object"][filt_mask]):
+                sel = np.where(filt_mask & (twork["object"] == obj))[0]
+                target = target_dirname(obj)
+                subdir = ctx.dir_datacalib / (
+                    f"{target}_{ctx.obsparam['observatory_abbrv']}_{ctx.date_obs}_{filter_name}"
+                )
+                logger.info(
+                    f"Building calibrated images {target} {filter_name} - "
+                    f"B{binning} -> {subdir.name}"
+                )
+                with logs.capture_warnings() as group_warnings:
+                    files_calib = calibration_sequence(
+                        twork[sel],
+                        ctx.obsparam,
+                        ctx.logfile_mcalibs,
+                        subdir,
+                        max_age_days=ctx.options.max_master_age,
+                    )
+                ctx.files_calib_list.append(files_calib)
+                for i, f in zip(sel, files_calib):
+                    traw["file_calib"][i] = str(f)
+                rec["groups"].append(
+                    {
+                        "group": f"{target}/{filter_name}/B{binning}",
+                        "n_frames": len(files_calib),
+                        "skipped": None
+                        if files_calib
+                        else ("; ".join(group_warnings) or "no master set"),
+                    }
+                )
+    rec["metrics"] = {
+        "n_frames": int(sum(len(fc) for fc in ctx.files_calib_list)),
+        "n_groups_ok": int(sum(1 for fc in ctx.files_calib_list if fc)),
+        "n_groups": len(ctx.files_calib_list),
+    }
+    logger.info(f"Image calibration done in {ctx.dir_datacalib}")
+
+    # persist the night table (paths relative to the observatory root so the
+    # tree stays portable; empty file_calib = frame not calibrated)
+    tprod = traw.copy()
+    for col in ("filename", "file_trimmed", "file_calib"):
+        tprod[col] = [
+            _relativize_paths([p], ctx.obs_root)[0] if str(p).strip() else "" for p in tprod[col]
+        ]
+    tprod.write(ctx.tprod_path, format="ascii.ecsv", overwrite=True)
+    logger.info(f"Night table written to {ctx.tprod_path}")
