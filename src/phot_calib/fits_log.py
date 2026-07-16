@@ -1,5 +1,3 @@
-#!/usr/bin/env -S uv run --script
-
 """LOG_IMAGES - Create a log of FITS images.
 
 creation : Feb 2026
@@ -47,6 +45,16 @@ logger = logging.getLogger(
 #
 
 
+class NoFramesError(ValueError):
+    """A directory holds no FITS frames to log.
+
+    Subclasses ``ValueError`` for backward compatibility; callers that need to
+    distinguish "nothing to log" (benign, e.g. a night whose calibration
+    produced no output) from a real inconsistency (mixed telescopes/dates,
+    which also raise ``ValueError``) should catch this class specifically.
+    """
+
+
 def get_date(date_isot):
     """
     Get date of observation from the header DATE-OBS. Return the day before if
@@ -91,12 +99,14 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     )
 
     if len(files) == 0:
-        raise ValueError(f"No data found in {dir_data} with suffixes {suffix_list}")
+        raise NoFramesError(f"No data found in {dir_data} with suffixes {suffix_list}")
 
-    # get telescope and instrument from 1st file
+    # get telescope and instrument from 1st file. Tolerant lookups, matching
+    # the registry (an instrument may be resolved from INSTRUME alone when the
+    # acquisition software writes no TELESCOP keyword at all).
     header = fits.getheader(files[0])
-    telescope = header["TELESCOP"]
-    instrument = header["INSTRUME"]
+    telescope = header.get("TELESCOP", "")
+    instrument = header.get("INSTRUME", "")
     instrument = INSTRUMENT_TRANSLATIONS.get(instrument, instrument)
     # get telescope specific params dict
     obsparam = resolve_obsparam(header, telescopes_path=telescopes_path)
@@ -128,11 +138,12 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
         # an empty TELESCOP (some calib/master frames have one) is treated as a
         # wildcard, so the order in which files are scanned does not matter.
         date_i = get_date(header[obsparam["date_obs"]])
-        iinstrument = header["INSTRUME"]
+        iinstrument = header.get("INSTRUME", "")
         iinstrument = INSTRUMENT_TRANSLATIONS.get(iinstrument, iinstrument)
-        if telescope and header["TELESCOP"] and header["TELESCOP"] != telescope:
+        itelescope = header.get("TELESCOP", "")
+        if telescope and itelescope and itelescope != telescope:
             raise ValueError(
-                f"Multiple telescope detected : {telescope}, {header['TELESCOP']} ..."
+                f"Multiple telescope detected : {telescope}, {itelescope} ..."
             )
         elif iinstrument != instrument:
             raise ValueError(

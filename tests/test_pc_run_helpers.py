@@ -468,3 +468,33 @@ def test_target_dirname_without_rocks(monkeypatch):
     monkeypatch.setattr(naming, "rocks", None)
     assert pc_run.target_dirname("00466") == "00466"
     assert pc_run.target_dirname("0010P") == "10P"  # comet branch still works
+
+
+def test_update_mcalibs_never_truncates_long_paths():
+    # a path longer than the legacy fixed U200 width must round-trip intact
+    # (update_mcalibs vstacks so string columns widen to the data)
+    t = Table(**_MCALIB_COLS)
+    long_path = "d" * 250 + "/mbias_B2.fits"
+    t = pc_run.update_mcalibs(t, long_path, _master_header(), _OBSPARAM)
+    assert t["filename"][0] == long_path
+
+
+def test_make_mcalibs_warns_when_darks_unusable_without_bias(tmp_path, caplog):
+    # >= nmin darks but no master bias anywhere: the darks cannot be stacked,
+    # and the fallback to the master log must be said out loud, not silent
+    from phot_calib.steps.masters import make_mcalibs
+
+    traw = Table(
+        {
+            "filename": [f"dark{i}.fits" for i in range(5)],
+            "date_obs": ["2026-03-04T00:00:00"] * 5,
+            "bin": [2] * 5,
+            "type": ["DARK"] * 5,
+            "filter": [""] * 5,
+            "naxis1": [10] * 5,
+            "naxis2": [10] * 5,
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="phot_calib"):
+        make_mcalibs(traw, {}, tmp_path / "XX_mcalibs.ecsv", tmp_path, nmin=5)
+    assert any("no master bias" in r.message.lower() for r in caplog.records)

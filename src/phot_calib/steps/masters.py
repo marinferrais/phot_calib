@@ -13,7 +13,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 from astropy.io import ascii, fits
-from astropy.table import Table, unique
+from astropy.table import Table, unique, vstack
 from astropy.time import Time
 from eloy import calibration, viz
 
@@ -80,7 +80,11 @@ def update_mcalibs(t, file, header, obsparam):
     elif "readoutm" in t.colnames:
         # config no longer defines readoutm: keep the column, store blank
         new_row.append("")
-    t.add_row(new_row)
+    # vstack (not add_row) so string columns widen to the data: appending a
+    # value longer than the column's current fixed width (e.g. a deep absolute
+    # master path into a legacy U200 column) must never silently truncate
+    row = Table(rows=[new_row], names=t.colnames)
+    t = vstack([t, row], metadata_conflicts="silent")
     t = unique(t, keys=("filename", "jd_obs"))
     t.sort("jd_obs")
     return t
@@ -316,6 +320,14 @@ def make_mcalibs(
 
     # dark
     new_dark = False
+    if len(darks) >= nmin and mbias_file is None:
+        # never silently drop data: tonight's darks are unusable without a
+        # bias to subtract, so say why before falling back to the reuse path
+        logger.warning(
+            f"{len(darks)} DARK frames available (>= nmin={nmin}) but no "
+            f"master bias to subtract: skipping tonight's darks and falling "
+            f"back to the master log"
+        )
     if (len(darks) >= nmin) and (mbias_file is not None):
         # mbias_file is not None guarantees mbias was loaded above
         mdark = calibration.master_dark(

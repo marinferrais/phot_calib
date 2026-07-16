@@ -209,3 +209,42 @@ def test_fits_log_resolves_number_and_name_for_science_frames(tmp_path, monkeypa
     flat = t[t["type"] == "FLAT"]
     assert flat["number"][0] == ""
     assert flat["name"][0] == ""
+
+
+def test_fits_log_resolves_from_instrume_when_telescop_absent(tmp_path):
+    # some acquisition software writes no TELESCOP keyword at all; the
+    # registry can resolve the observatory from INSTRUME alone, and fits_log
+    # must be no stricter than the registry (it used to KeyError here)
+    night = tmp_path / "20260615"
+    night.mkdir()
+    for name, typ in (("light.fits", "Light Frame"), ("bias.fits", "Bias Frame")):
+        data = np.ones((4, 4), dtype=np.float32)
+        h = fits.Header()
+        h["INSTRUME"] = "Andor Tech"  # -> built-in Z53 / TN via `instruments`
+        h["IMAGETYP"] = typ
+        h["XBINNING"] = 2
+        h["YBINNING"] = 2
+        h["EXPTIME"] = 60.0
+        h["FILTER"] = "R"
+        h["DATE-OBS"] = "2026-06-15T22:06:03.970"
+        h["OBJECT"] = "F2637"
+        fits.writeto(night / name, data, h, overwrite=True)
+
+    t, _, obsparam, _ = fits_log(night)
+
+    assert len(t) == 2
+    assert obsparam["observatory_abbrv"] == "TN"
+
+
+def test_fits_log_empty_directory_raises_noframeserror(tmp_path):
+    # the benign "nothing to log" case is a distinct exception, so callers
+    # (the report stage) can tell it apart from a real ValueError such as a
+    # mixed-telescope night
+    from phot_calib.fits_log import NoFramesError
+
+    empty = tmp_path / "20260615"
+    empty.mkdir()
+    with pytest.raises(NoFramesError):
+        fits_log(empty)
+    # backward compatible: it still IS a ValueError
+    assert issubclass(NoFramesError, ValueError)
