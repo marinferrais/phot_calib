@@ -17,6 +17,10 @@ dependencies = [
     "imageio[ffmpeg]>=2.37.3",
     "matplotlib>=3.10.8",
     "numpy>=1.26.4",
+    # shared suite core: registry mechanics + bundled observatories.toml,
+    # rocks naming, logging building blocks. Resolved from the sibling
+    # checkout via [tool.uv.sources] until it is published.
+    "photsuite-core>=0.1",
     "tqdm>=4.67.3",
     "twirl>=0.5.1",
     "space-rocks>=1.9.16",
@@ -32,6 +36,11 @@ pc_run = "phot_calib.pc_run:cli"
 pc_log = "phot_calib.fits_log:cli"
 pc_trim = "phot_calib.fits_trim:cli"
 pc_platesolve = "phot_calib.fits_platesolve:cli"
+
+[tool.uv.sources]
+# Local development: resolve the shared core from the checkout next to this
+# repo (the phot_colors pattern). CI checks it out into ../photsuite_core.
+photsuite-core = { path = "../photsuite_core", editable = true }
 
 [tool.hatch.version]
 path = "src/phot_calib/__init__.py"

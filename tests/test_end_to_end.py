@@ -12,8 +12,9 @@ import json
 import numpy as np
 import pytest
 from astropy.io import ascii, fits
+from photsuite_core import naming
 
-from phot_calib import cli, logs, naming, registry
+from phot_calib import cli, logs, registry
 
 OBS_TOML = """
 [observatory.T99]

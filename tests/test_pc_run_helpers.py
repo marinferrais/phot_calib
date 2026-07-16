@@ -7,8 +7,9 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table
 from astropy.time import Time
+from photsuite_core import naming
 
-from phot_calib import naming, pc_run
+from phot_calib import pc_run
 from phot_calib.fits_log import get_date
 
 

@@ -21,8 +21,10 @@ def _isolate_user_config(monkeypatch, tmp_path):
     not served stale."""
     monkeypatch.delenv(registry.ENV_VAR, raising=False)
     monkeypatch.delenv(registry.MOPHOT_ENV_VAR, raising=False)
+    monkeypatch.delenv(registry.SHARED_ENV_VAR, raising=False)
     monkeypatch.setattr(registry, "DEFAULT_USER_CONFIG", tmp_path / "no_such_observatories.toml")
     monkeypatch.setattr(registry, "MOPHOT_USER_CONFIG", tmp_path / "no_such_mophot.toml")
+    monkeypatch.setattr(registry, "SHARED_USER_CONFIG", tmp_path / "no_such_shared.toml")
     registry.clear_cache()
     yield
     registry.clear_cache()

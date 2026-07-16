@@ -6,7 +6,7 @@
 #   3. ~/.config/phot_calib/observatories.toml
 #
 # It is deep-merged ON TOP of the bundled registry
-# (src/phot_calib/data/observatories.toml), so you only list the keys you change.
+# (photsuite_core's bundled observatories.toml), so you only list the keys you change.
 
 # --- Add a brand-new telescope: a complete [observatory.<CODE>] block --------
 # <CODE> is the IAU/MPC observatory code.
