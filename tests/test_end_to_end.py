@@ -150,9 +150,9 @@ def test_full_night_then_master_reuse(synthetic_obs):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["observatory"] == "SY"
     for stage in ("ingest", "trim", "masters", "calibrate", "report"):
-        assert manifest["stages"][stage]["status"] == "done"
-    assert "platesolve" not in manifest["stages"]  # not requested
-    assert manifest["stages"]["calibrate"]["groups"][0]["n_frames"] == 3
+        assert manifest["steps"][stage]["status"] == "done"
+    assert "platesolve" not in manifest["steps"]  # not requested
+    assert manifest["steps"]["calibrate"]["groups"][0]["n_frames"] == 3
 
     # --- night table: per-frame products, portable relative paths ----------
     tprod = ascii.read(calib1 / "SY_2026-03-04.ecsv", format="ecsv")
@@ -182,9 +182,9 @@ def test_full_night_then_master_reuse(synthetic_obs):
         cli.main(["run", "--no-video", "--from", "report", "-t", str(obs_toml), str(night1)]) == 0
     )
     manifest3 = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest3["stages"]["masters"]["status"] == "skipped"
-    assert manifest3["stages"]["calibrate"]["status"] == "skipped"
-    assert manifest3["stages"]["report"]["status"] == "done"
+    assert manifest3["steps"]["masters"]["status"] == "skipped"
+    assert manifest3["steps"]["calibrate"]["status"] == "skipped"
+    assert manifest3["steps"]["report"]["status"] == "done"
 
     # --- night 2: lights only; masters must be reused from night 1 ---------
     night2 = root / "obs" / "dataraw" / "20260305"
