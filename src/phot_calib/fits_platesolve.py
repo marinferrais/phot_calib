@@ -1,5 +1,3 @@
-#!/usr/bin/env -S uv run --script
-
 """FITS_PLATESOLVE - Plate solve FITS images
 
 Orchestration only: detection, refinement/quality gating and the blind-solve

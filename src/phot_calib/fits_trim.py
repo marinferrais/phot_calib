@@ -1,5 +1,3 @@
-#!/usr/bin/env -S uv run --script
-
 """FITS_TRIM - Trim fits images
 
 creation : FEB 2026
