@@ -11,14 +11,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
 
-      - name: Install dependencies (uv installs Python per .python-version)
+      - name: Install dependencies
         run: uv sync
 
       - name: Lint & format (pre-commit)

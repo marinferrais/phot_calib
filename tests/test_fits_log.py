@@ -30,9 +30,7 @@ class _FakeRocks:
         return self._table.get(str(name), (None, float("nan")))
 
 
-def _write_frame(
-    path, imagetyp, telescop, filt="R", date="2026-06-15T22:06:03.970", obj="F2637"
-):
+def _write_frame(path, imagetyp, telescop, filt="R", date="2026-06-15T22:06:03.970", obj="F2637"):
     data = np.ones((4, 4), dtype=np.float32)
     h = fits.Header()
     h["TELESCOP"] = telescop
@@ -139,9 +137,7 @@ def test_year_log_accumulates_across_nights(tmp_path):
     _write_frame(n1 / "l1.fits", "Light Frame", "ACP->NTM")
     n2 = tmp_path / "20260616"
     n2.mkdir()
-    _write_frame(
-        n2 / "l2.fits", "Light Frame", "ACP->NTM", date="2026-06-16T22:06:03.970"
-    )
+    _write_frame(n2 / "l2.fits", "Light Frame", "ACP->NTM", date="2026-06-16T22:06:03.970")
 
     fits_log(n1)
     fits_log(n2)  # second night vstacks into the year log

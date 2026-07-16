@@ -157,9 +157,7 @@ def _validate_user_observatories(user_data, config_path, bundled):
     bundled_codes = set(bundled.get("observatory", {}))
     for code, block in user_data.get("observatory", {}).items():
         if not isinstance(block, dict):
-            raise ValueError(
-                f"{config_path}: [observatory.{code}] must be a TOML table"
-            )
+            raise ValueError(f"{config_path}: [observatory.{code}] must be a TOML table")
         if code not in bundled_codes:
             missing = [k for k in REQUIRED_OBSERVATORY_KEYS if k not in block]
             if missing:
@@ -175,9 +173,7 @@ def _validate_user_observatories(user_data, config_path, bundled):
                     f"list four pixel offsets [x0, x1, y0, y1], got {box!r}"
                 )
         if "require_masters" in block:
-            bad = [
-                m for m in block["require_masters"] if m not in ("bias", "dark", "flat")
-            ]
+            bad = [m for m in block["require_masters"] if m not in ("bias", "dark", "flat")]
             if bad:
                 raise ValueError(
                     f"{config_path}: [observatory.{code}] require_masters may only "
@@ -305,9 +301,7 @@ class Registry:
         # which master frames must exist to calibrate this instrument; a missing
         # non-required master is treated as a no-op (bias 0 / dark 0 / flat 1),
         # so bias-less CMOS or flat-less workflows can calibrate. Default: all.
-        obs["require_masters"] = tuple(
-            block.get("require_masters", ("bias", "dark", "flat"))
-        )
+        obs["require_masters"] = tuple(block.get("require_masters", ("bias", "dark", "flat")))
         return obs
 
 

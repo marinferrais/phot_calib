@@ -36,9 +36,7 @@ from phot_calib.telescopes import (
 # module logger; captured by the "phot_calib" package logger from the pipeline.
 # Use the package-qualified name when run as a script so records still reach
 # the pipeline's handlers.
-logger = logging.getLogger(
-    "phot_calib.fits_log" if __name__ == "__main__" else __name__
-)
+logger = logging.getLogger("phot_calib.fits_log" if __name__ == "__main__" else __name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -142,21 +140,15 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
         iinstrument = INSTRUMENT_TRANSLATIONS.get(iinstrument, iinstrument)
         itelescope = header.get("TELESCOP", "")
         if telescope and itelescope and itelescope != telescope:
-            raise ValueError(
-                f"Multiple telescope detected : {telescope}, {itelescope} ..."
-            )
+            raise ValueError(f"Multiple telescope detected : {telescope}, {itelescope} ...")
         elif iinstrument != instrument:
-            raise ValueError(
-                f"Multiple instrument detected : {instrument}, {iinstrument} ..."
-            )
+            raise ValueError(f"Multiple instrument detected : {instrument}, {iinstrument} ...")
         elif date != date_i:
             raise ValueError(f"Multiple date detected : {date}, {date_i} ...")
         if "readoutm" in obsparam.keys():
             readoutm_i = header[obsparam["readoutm"]]
             if readoutm != readoutm_i:
-                raise ValueError(
-                    f"Multiple readout mode detected : {readoutm}, {readoutm_i} ..."
-                )
+                raise ValueError(f"Multiple readout mode detected : {readoutm}, {readoutm_i} ...")
 
         # date, binning, image type and size are structural (grouping keys):
         # fail loud if missing. The remaining metadata columns fall back to
@@ -245,9 +237,7 @@ def fits_log(dir_data: Path, verbose=False, telescopes_path=None):
     # make log of all files. Stored as ECSV so dtypes and empty values
     # round-trip exactly (RST re-read an all-blank string column as int64);
     # a legacy RST .log from older pipeline versions is migrated on first use.
-    logfile_all = (
-        logfile.parents[1] / f"{obsparam['observatory_abbrv']}_{date[:4]}.ecsv"
-    )
+    logfile_all = logfile.parents[1] / f"{obsparam['observatory_abbrv']}_{date[:4]}.ecsv"
     legacy_all = logfile_all.with_suffix(".log")
     tall = None
     if logfile_all.is_file():
@@ -287,9 +277,7 @@ def cli(argv=None):
     warnings.simplefilter("ignore", FITSFixedWarning)
 
     # command line arguments
-    parser = argparse.ArgumentParser(
-        description="Create a log of images before calibration"
-    )
+    parser = argparse.ArgumentParser(description="Create a log of images before calibration")
 
     parser.add_argument("dir_data", help="Directory containing the images", type=str)
     parser.add_argument("-v", "--verbose", help="Verbose mode", action="store_true")

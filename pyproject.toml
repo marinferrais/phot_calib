@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Calibration of astronomical images pipeline"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 dependencies = [
     "astropy>=7.2.0",
     "eloy>=0.0.11b0",
@@ -44,9 +44,10 @@ dev = [
 testpaths = ["tests"]
 
 # Pinned so local `ruff`/`ruff-format` and the pre-commit hook agree with CI.
+# (target-version is inferred from requires-python; line length 100 is the
+# suite-wide convention.)
 [tool.ruff]
-line-length = 88
-target-version = "py312"
+line-length = 100
 
 [tool.ruff.lint]
 # defaults (E, F) plus import sorting (I) and modern-Python upgrades (UP)

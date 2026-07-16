@@ -179,10 +179,7 @@ def test_full_night_then_master_reuse(synthetic_obs):
 
     # --- --from report: masters and calibrate skipped, products reused -----
     assert (
-        cli.main(
-            ["run", "--no-video", "--from", "report", "-t", str(obs_toml), str(night1)]
-        )
-        == 0
+        cli.main(["run", "--no-video", "--from", "report", "-t", str(obs_toml), str(night1)]) == 0
     )
     manifest3 = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest3["stages"]["masters"]["status"] == "skipped"
@@ -196,9 +193,7 @@ def test_full_night_then_master_reuse(synthetic_obs):
     assert cli.main(["run", "--no-video", "-t", str(obs_toml), str(night2)]) == 0
 
     lights2 = sorted(
-        (root / "obs" / "datacalib" / "20260305" / "TestField_SY_2026-03-05_R").glob(
-            "SY_*.fits"
-        )
+        (root / "obs" / "datacalib" / "20260305" / "TestField_SY_2026-03-05_R").glob("SY_*.fits")
     )
     assert len(lights2) == 3
     for f in lights2:

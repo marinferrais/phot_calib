@@ -53,9 +53,7 @@ def test_get_mcalib_warns_when_master_is_stale(tmp_path, caplog):
     t = _mcalib_table(tmp_path)
     t = t[t["filename"] == str(tmp_path / "old_bias.fits")]
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(
-            t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14
-        )
+        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=14)
     assert selected == str(tmp_path / "old_bias.fits")
     assert any("Nearest master BIAS" in r.message for r in caplog.records)
 
@@ -72,9 +70,7 @@ def test_get_mcalib_skips_masters_missing_on_disk(tmp_path, caplog):
     t = _mcalib_table(tmp_path)
     (tmp_path / "new_bias.fits").unlink()
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(
-            t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=1000
-        )
+        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", max_age_days=1000)
     assert selected == str(tmp_path / "old_bias.fits")
     assert any("missing on disk" in r.message for r in caplog.records)
 
@@ -171,9 +167,7 @@ def test_get_mcalib_rejects_shape_mismatch(tmp_path, caplog):
     t["naxis1"] = [2048, 2048]
     t["naxis2"] = [2048, 2048]
     with caplog.at_level(logging.WARNING, logger="phot_calib"):
-        selected = pc_run.get_mcalib(
-            t, "BIAS", 1, "2026-03-04T00:00:00", naxis=(1024, 1024)
-        )
+        selected = pc_run.get_mcalib(t, "BIAS", 1, "2026-03-04T00:00:00", naxis=(1024, 1024))
     assert selected is None
     assert any("none match the science frame size" in r.message for r in caplog.records)
 
@@ -445,9 +439,7 @@ def test_target_dirname_numbered_uses_number(monkeypatch):
 
 def test_target_dirname_unnumbered_strips_space(monkeypatch):
     # unnumbered object: keep the provisional designation, drop the space
-    monkeypatch.setattr(
-        naming, "rocks", _FakeRocks({"2005 GN59": ("2005 GN59", float("nan"))})
-    )
+    monkeypatch.setattr(naming, "rocks", _FakeRocks({"2005 GN59": ("2005 GN59", float("nan"))}))
     assert pc_run.target_dirname("2005 GN59") == "2005GN59"
 
 

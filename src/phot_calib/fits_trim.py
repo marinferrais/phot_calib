@@ -27,9 +27,7 @@ from eloy.viz import z_scale
 # module logger; captured by the "phot_calib" package logger from the pipeline.
 # Use the package-qualified name when run as a script so records still reach
 # the pipeline's handlers.
-logger = logging.getLogger(
-    "phot_calib.fits_trim" if __name__ == "__main__" else __name__
-)
+logger = logging.getLogger("phot_calib.fits_trim" if __name__ == "__main__" else __name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -132,9 +130,7 @@ def cli(argv=None):
         action="store_true",
     )
     parser.add_argument("-v", "--verbose", help="Verbose mode", action="store_true")
-    parser.add_argument(
-        "-d", "--display", help="Display trimmed image", action="store_true"
-    )
+    parser.add_argument("-d", "--display", help="Display trimmed image", action="store_true")
 
     args = parser.parse_args(argv)
 

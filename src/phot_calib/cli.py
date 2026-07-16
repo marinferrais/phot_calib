@@ -57,18 +57,14 @@ def main(argv=None) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    delegated = "\n".join(
-        f"  pc {name:<12} {desc}" for name, (_, desc) in _DELEGATED.items()
-    )
+    delegated = "\n".join(f"  pc {name:<12} {desc}" for name, (_, desc) in _DELEGATED.items())
     parser = argparse.ArgumentParser(
         prog="pc",
         description="phot_calib: calibration of astronomical images",
         epilog="standalone tools (own flags, own --help):\n" + delegated,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument(
-        "--version", action="version", version=f"phot_calib {__version__}"
-    )
+    parser.add_argument("--version", action="version", version=f"phot_calib {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser("init-config", help="write a template run config")
@@ -80,13 +76,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_status = sub.add_parser("status", help="print a night's manifest summary")
-    p_status.add_argument(
-        "night", help="night directory (the dataraw or datacalib one)"
-    )
+    p_status.add_argument("night", help="night directory (the dataraw or datacalib one)")
 
-    p_run = sub.add_parser(
-        "run", help="calibrate the listed nights (or one night directory)"
-    )
+    p_run = sub.add_parser("run", help="calibrate the listed nights (or one night directory)")
     p_run.add_argument(
         "target",
         help="listraw file (one night folder name per line, # comments) "
@@ -95,8 +87,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "-c",
         "--config",
-        help="run-config TOML (default: pc_calib.toml next to the target, "
-        "when present)",
+        help="run-config TOML (default: pc_calib.toml next to the target, when present)",
         default=None,
     )
     p_run.add_argument(
@@ -214,9 +205,7 @@ def _status(night) -> int:
     night = Path(night).resolve()
     candidates = [night / MANIFEST_NAME]
     if night.parent.name == "dataraw":
-        candidates.append(
-            night.parent.parent / "datacalib" / night.name / MANIFEST_NAME
-        )
+        candidates.append(night.parent.parent / "datacalib" / night.name / MANIFEST_NAME)
     path = next((c for c in candidates if c.is_file()), None)
     if path is None:
         print(f"pc: no manifest found for {night}", file=sys.stderr)
