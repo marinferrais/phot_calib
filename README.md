@@ -33,9 +33,9 @@ uv sync
 
 0. Add your telescope settings if needed.
 
-A handful of telescopes are built into the package
-([src/phot_calib/data/observatories.toml](src/phot_calib/data/observatories.toml),
-same schema as mophot's observatory registry). To add your own — or change a
+A handful of telescopes are built into the suite's shared registry
+(`photsuite_core`'s bundled `observatories.toml` — one file serves
+phot_calib, mophot and phot_lightcurves). To add your own — or change a
 single value of a built-in one — create an override TOML with just the keys you
 set (it is deep-merged on top of the bundled registry); see
 [setup/observatories.example.toml](setup/observatories.example.toml) for the

@@ -7,8 +7,8 @@ frames carry an empty TELESCOP keyword; both broke fits_log historically.
 import numpy as np
 import pytest
 from astropy.io import ascii, fits
+from photsuite_core import naming
 
-from phot_calib import naming
 from phot_calib.fits_log import fits_log
 
 

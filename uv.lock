@@ -1607,6 +1607,7 @@ dependencies = [
     { name = "imageio", extra = ["ffmpeg"] },
     { name = "matplotlib" },
     { name = "numpy" },
+    { name = "photsuite-core" },
     { name = "space-rocks" },
     { name = "tqdm" },
     { name = "twirl" },
@@ -1631,6 +1632,7 @@ requires-dist = [
     { name = "imageio", extras = ["ffmpeg"], specifier = ">=2.37.3" },
     { name = "matplotlib", specifier = ">=3.10.8" },
     { name = "numpy", specifier = ">=1.26.4" },
+    { name = "photsuite-core", editable = "../photsuite_core" },
     { name = "space-rocks", specifier = ">=1.9.16" },
     { name = "tqdm", specifier = ">=4.67.3" },
     { name = "twirl", specifier = ">=0.5.1" },
@@ -1641,6 +1643,26 @@ provides-extras = ["astrometry"]
 dev = [
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-cov", specifier = ">=5.0" },
+]
+
+[[package]]
+name = "photsuite-core"
+source = { editable = "../photsuite_core" }
+dependencies = [
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "space-rocks", marker = "extra == 'rocks'", specifier = ">=1.9" },
+]
+provides-extras = ["rocks"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.8" },
 ]
 
 [[package]]

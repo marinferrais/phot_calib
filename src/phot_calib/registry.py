@@ -29,10 +29,18 @@ from __future__ import annotations
 
 import functools
 import os
-import tomllib
 from pathlib import Path
 
-_BUNDLED = Path(__file__).with_name("data") / "observatories.toml"
+from photsuite_core.registry import (
+    SHARED_ENV_VAR,
+    SHARED_USER_CONFIG,
+    bundled_observatories,
+)
+from photsuite_core.registry import deep_merge as _deep_merge
+from photsuite_core.registry import read_toml as _read_toml
+
+# the suite's single bundled registry (photsuite_core ships it)
+_BUNDLED = bundled_observatories()
 
 ENV_VAR = "PHOT_CALIB_TELESCOPES"
 DEFAULT_USER_CONFIG = Path.home() / ".config" / "phot_calib" / "observatories.toml"
@@ -80,22 +88,6 @@ def normalize_imagetyp(value):
 #
 
 
-def _deep_merge(base, over):
-    """Recursively merge ``over`` into ``base`` (in place). Nested tables merge
-    key-wise; scalars and lists from ``over`` replace those in ``base``."""
-    for key, val in over.items():
-        if key in base and isinstance(base[key], dict) and isinstance(val, dict):
-            _deep_merge(base[key], val)
-        else:
-            base[key] = val
-    return base
-
-
-def _read_toml(path):
-    with open(path, "rb") as fh:
-        return tomllib.load(fh)
-
-
 def user_config_path(explicit=None):
     """Return the override-file path in effect (or None).
 
@@ -104,14 +96,16 @@ def user_config_path(explicit=None):
     1. an explicit path;
     2. ``$PHOT_CALIB_TELESCOPES``;
     3. ``$MOPHOT_OBSERVATORIES`` (shared with mophot);
-    4. ``~/.config/phot_calib/observatories.toml``;
-    5. ``~/.config/mophot/observatories.toml`` (shared with mophot).
+    4. ``$PHOTSUITE_OBSERVATORIES`` (suite-wide, honoured by every pipeline);
+    5. ``~/.config/phot_calib/observatories.toml``;
+    6. ``~/.config/mophot/observatories.toml`` (shared with mophot);
+    7. ``~/.config/photsuite/observatories.toml`` (suite-wide).
 
     phot_calib's own inputs (1, 2) raise ``FileNotFoundError`` when they point
-    at a missing file (likely a typo). The mophot fallbacks (3, 5) and the
-    per-user default (4) are used only if present — a missing one is skipped,
-    so one config file can serve both pipelines without either erroring on the
-    other's absence.
+    at a missing file (likely a typo). The shared hooks (3, 4, 6) and the
+    per-user default (5) are used only if present — a missing one is skipped,
+    so one config file can serve several pipelines without any erroring on
+    another's absence.
     """
     if explicit:
         p = Path(explicit).expanduser()
@@ -129,8 +123,12 @@ def user_config_path(explicit=None):
     mophot_env = os.environ.get(MOPHOT_ENV_VAR)
     if mophot_env and Path(mophot_env).expanduser().is_file():
         return Path(mophot_env).expanduser()
-    # default config files: phot_calib's own first, then the shared mophot one
-    for default in (DEFAULT_USER_CONFIG, MOPHOT_USER_CONFIG):
+    # suite-wide env hook (soft, like mophot's), then the default config
+    # files: package-specific ones first, the suite-wide one last
+    shared_env = os.environ.get(SHARED_ENV_VAR)
+    if shared_env and Path(shared_env).expanduser().is_file():
+        return Path(shared_env).expanduser()
+    for default in (DEFAULT_USER_CONFIG, MOPHOT_USER_CONFIG, SHARED_USER_CONFIG):
         if default.is_file():
             return default
     # a config at the pre-unification default location would otherwise be
@@ -265,6 +263,16 @@ class Registry:
         keyword name or constant), the interface the pipeline modules use."""
         code = self.resolve_code(header)
         block = self.observatories[str(code)]
+        # the unified suite registry also carries name<->code-only entries
+        # (multi-night analysis sites); calibrating their frames needs the
+        # full constant set, so fail with a message instead of a bare KeyError
+        missing = [k for k in REQUIRED_OBSERVATORY_KEYS if k not in block]
+        if missing:
+            raise KeyError(
+                f"Observatory {code} ({block.get('name', '?')}) is in the registry "
+                f"but lacks calibration parameter(s): {', '.join(missing)}. Add them "
+                "in your override file (see setup/observatories.example.toml)."
+            )
 
         def kw(group):
             return self._primary_keyword(group, code)
