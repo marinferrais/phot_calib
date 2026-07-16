@@ -77,9 +77,7 @@ def test_run_flags_and_set_overrides(tmp_path, capture_run):
 def test_run_discovers_config_next_to_target(tmp_path, capture_run):
     night = tmp_path / "n"
     night.mkdir()
-    (night / "pc_calib.toml").write_text(
-        "[run]\nplate_solve = true\n[report]\nfps = 9\n"
-    )
+    (night / "pc_calib.toml").write_text("[run]\nplate_solve = true\n[report]\nfps = 9\n")
 
     assert cli.main(["run", str(night)]) == 0
 
@@ -108,9 +106,7 @@ def test_run_reports_failed_nights_in_exit_code(tmp_path, monkeypatch):
     assert cli.main(["run", str(night)]) == 1
 
 
-def test_init_config_writes_template_and_refuses_overwrite(
-    tmp_path, capsys, monkeypatch
-):
+def test_init_config_writes_template_and_refuses_overwrite(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["init-config"]) == 0
     written = tmp_path / "pc_calib.toml"

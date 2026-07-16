@@ -95,9 +95,7 @@ def check_wcs_quality(wcs, sources_xy, gaia_coords, match_radius=3.0, verbose=Tr
     if verbose:
         tqdm.write(f"Matched sources : {n_matches} / {len(sources_xy)}")
         tqdm.write(f"RMS total       : {rms_total:.3f} arcsec")
-        tqdm.write(
-            f"Max residual    : {np.sqrt(delta_ra**2 + delta_dec**2).max():.3f} arcsec"
-        )
+        tqdm.write(f"Max residual    : {np.sqrt(delta_ra**2 + delta_dec**2).max():.3f} arcsec")
 
     return rms_ra, rms_dec, rms_total, n_matches
 
@@ -115,9 +113,7 @@ def refine_wcs(prior_wcs, coords, all_radecs, tolerance_px=REFINE_TOL_PX):
     if len(matches) < REFINE_MIN_STARS:
         return None
     i, j = matches.T
-    return fit_wcs_from_points(
-        (coords[i, 0], coords[i, 1]), SkyCoord(all_radecs[j], unit="deg")
-    )
+    return fit_wcs_from_points((coords[i, 0], coords[i, 1]), SkyCoord(all_radecs[j], unit="deg"))
 
 
 def header_wcs_prior(header):

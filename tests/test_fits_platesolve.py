@@ -242,9 +242,7 @@ def test_astrometry_solve_swallows_solver_error(fake_astrometry, caplog):
     coords, _ = _catalog(_make_wcs())
     solver = _StubSolver(exc=RuntimeError("boom"))
     with caplog.at_level(logging.ERROR, logger="phot_calib"):
-        assert (
-            fp._astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
-        )
+        assert fp._astrometry_solve(solver, coords, 1.0, 2.0, 1.0, 1.0, "f.fits") is None
     assert any("boom" in r.message for r in caplog.records)
 
 

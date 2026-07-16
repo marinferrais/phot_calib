@@ -198,14 +198,10 @@ def get_mcalib(
         return None
     if age > max_age_days:
         logger.warning(
-            f"Nearest master {typ} ({label}) is {age:.0f} days from the "
-            f"science frames: {selected}"
+            f"Nearest master {typ} ({label}) is {age:.0f} days from the science frames: {selected}"
         )
     else:
-        logger.info(
-            f"Using master {typ} ({label}): {selected} "
-            f"({age:.1f} d from science frames)"
-        )
+        logger.info(f"Using master {typ} ({label}): {selected} ({age:.1f} d from science frames)")
     return selected
 
 
@@ -302,9 +298,7 @@ def make_mcalibs(
         fits.writeto(mbias_file, mbias, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mbias_file, header, obsparam)
         new_bias = True
-        logger.info(
-            f"Created master BIAS (B{binning}) from {len(bias)} frames -> {mbias_file}"
-        )
+        logger.info(f"Created master BIAS (B{binning}) from {len(bias)} frames -> {mbias_file}")
     elif len(tmcalib[tmcalib["type"] == "BIAS"]) > 0:
         mbias_file = get_mcalib(
             tmcalib,
@@ -341,9 +335,7 @@ def make_mcalibs(
         fits.writeto(mdark_file, mdark, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mdark_file, header, obsparam)
         new_dark = True
-        logger.info(
-            f"Created master DARK (B{binning}) from {len(darks)} frames -> {mdark_file}"
-        )
+        logger.info(f"Created master DARK (B{binning}) from {len(darks)} frames -> {mdark_file}")
     elif len(tmcalib[tmcalib["type"] == "DARK"]) > 0:
         mdark_file = get_mcalib(
             tmcalib,
@@ -376,33 +368,26 @@ def make_mcalibs(
         mflats_list.append(mflat)
         filter_list.append(filter)
         header = fits.getheader(flats[0])
-        header = edit_header(
-            header, n=len(flats), mbias_file=mbias_file, mdark_file=mdark_file
-        )
+        header = edit_header(header, n=len(flats), mbias_file=mbias_file, mdark_file=mdark_file)
         mflat_file = f"mflat_{header[obsparam['filter']]}_B{binning}.fits"
         mflat_file = dir_datacalib / mflat_file
         mflat = mflat.astype(np.float32)  # convert to float32
         fits.writeto(mflat_file, mflat, header, overwrite=True)
         tmcalib = update_mcalibs(tmcalib, mflat_file, header, obsparam)
         logger.info(
-            f"Created master FLAT (B{binning}, {filter}) from {len(flats)} "
-            f"frames -> {mflat_file}"
+            f"Created master FLAT (B{binning}, {filter}) from {len(flats)} frames -> {mflat_file}"
         )
 
     # update master calibs log table (ECSV: dtypes round-trip exactly); paths
     # are stored relative to the datacalib root so the tree stays portable
     twrite = tmcalib.copy()
-    twrite["filename"] = _relativize_paths(
-        twrite["filename"], Path(logfile_mcalibs).parent
-    )
+    twrite["filename"] = _relativize_paths(twrite["filename"], Path(logfile_mcalibs).parent)
     twrite.write(logfile_mcalibs, format="ascii.ecsv", overwrite=True)
 
     # Plot master calibs
     if display:
         ncols = 2 + len(mflats_list)
-        fig, axes = plt.subplots(
-            sharex=True, sharey=True, nrows=1, ncols=ncols, figsize=(18, 5)
-        )
+        fig, axes = plt.subplots(sharex=True, sharey=True, nrows=1, ncols=ncols, figsize=(18, 5))
         if new_bias:
             axes[0].imshow(viz.z_scale(mbias), cmap="Greys_r", origin="lower")
         axes[0].set_title("bias")

@@ -68,9 +68,7 @@ from phot_calib.telescopes import resolve_obsparam
 # pipeline, and falls back to the root last-resort handler when run standalone.
 # Use the package-qualified name when run as a script so records still reach
 # the pipeline's handlers.
-logger = logging.getLogger(
-    "phot_calib.fits_platesolve" if __name__ == "__main__" else __name__
-)
+logger = logging.getLogger("phot_calib.fits_platesolve" if __name__ == "__main__" else __name__)
 
 #
 # --- FUNCTIONS ---------------------------------------------------------------
@@ -250,13 +248,9 @@ def fits_platesolve(
                 center, pixel_scale, diagonal = _field_geometry(data, header, obsparam)
                 reference_wcs = None
 
-            coords = _detect_sources(
-                data, obsparam, n_detect, threshold, verbose=verbose
-            )
+            coords = _detect_sources(data, obsparam, n_detect, threshold, verbose=verbose)
             if len(coords) < 4:
-                logger.warning(
-                    f"Too few sources detected in {file} ({len(coords)}): skipping"
-                )
+                logger.warning(f"Too few sources detected in {file} ({len(coords)}): skipping")
                 qc(file, len(coords), reason=f"only {len(coords)} sources detected")
                 n_skipped += 1
                 continue
@@ -318,9 +312,7 @@ def fits_platesolve(
                 if interactive:
                     # opt-in: let the user inspect and decide
                     display_wcs(wcs, data, all_radecs, coords, file)
-                    answer = (
-                        input("Skip this image and continue? [Y/n] ").strip().lower()
-                    )
+                    answer = input("Skip this image and continue? [Y/n] ").strip().lower()
                     if answer in ("n", "no", "false"):
                         raise RuntimeError(f"Plate-solving aborted by user at {file}")
                 # unattended (or user chose to skip): drop the frame, leave WCS unwritten
@@ -418,9 +410,7 @@ def cli(argv=None):
         action="store_true",
     )
     parser.add_argument("-v", "--verbose", help="Verbose mode", action="store_true")
-    parser.add_argument(
-        "-d", "--display", help="Display plate-solved image", action="store_true"
-    )
+    parser.add_argument("-d", "--display", help="Display plate-solved image", action="store_true")
     parser.add_argument(
         "-i",
         "--interactive",

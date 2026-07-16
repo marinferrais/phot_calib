@@ -100,9 +100,7 @@ def calibration_sequence(
     neutral = {"bias": 0.0, "dark": 0.0, "flat": 1.0}
     master_files = {"bias": mbias_file, "dark": mdark_file, "flat": mflat_file}
     missing_required = [
-        name
-        for name in ("bias", "dark", "flat")
-        if master_files[name] is None and name in require
+        name for name in ("bias", "dark", "flat") if master_files[name] is None and name in require
     ]
     if missing_required:
         logger.warning(
@@ -110,9 +108,7 @@ def calibration_sequence(
             f"no master {', '.join(missing_required)} found"
         )
         return []
-    missing_optional = [
-        name for name in ("bias", "dark", "flat") if master_files[name] is None
-    ]
+    missing_optional = [name for name in ("bias", "dark", "flat") if master_files[name] is None]
     if missing_optional:
         logger.info(
             f"Calibrating {t['filter'][0]} B{t['bin'][0]} without master "

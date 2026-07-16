@@ -147,14 +147,12 @@ def main(
     """
     t0 = time.monotonic()
     if from_stage is not None and from_stage not in RESUMABLE_STAGES:
-        raise ValueError(
-            f"from_stage must be one of {RESUMABLE_STAGES}, got {from_stage!r}"
-        )
+        raise ValueError(f"from_stage must be one of {RESUMABLE_STAGES}, got {from_stage!r}")
 
     def skipped_by_from(stage):
-        return from_stage is not None and RESUMABLE_STAGES.index(
-            stage
-        ) < RESUMABLE_STAGES.index(from_stage)
+        return from_stage is not None and RESUMABLE_STAGES.index(stage) < RESUMABLE_STAGES.index(
+            from_stage
+        )
 
     # guard the expected layout; a mislaid path would otherwise silently
     # create datacalib/datatrim trees somewhere surprising
@@ -197,8 +195,7 @@ def main(
     previous = Manifest.load(manifest_path)
     if not force and from_stage is None and previous.is_fresh(cfg_hash, stages_wanted):
         logger.info(
-            f"Night {dir_dataraw.name} is up to date ({manifest_path}); "
-            "use --force to redo"
+            f"Night {dir_dataraw.name} is up to date ({manifest_path}); use --force to redo"
         )
         return
     manifest = Manifest(manifest_path, night=dir_dataraw.name, config_hash=cfg_hash)
@@ -292,9 +289,7 @@ def main(
                         display=display,
                         max_age_days=max_master_age,
                     )
-                logger.info(
-                    f"Master calibrations built and logged to {logfile_mcalibs}"
-                )
+                logger.info(f"Master calibrations built and logged to {logfile_mcalibs}")
 
     # --- calibrate: one subfolder per target and filter --------------------
     # calibrated frames are grouped as
@@ -332,8 +327,7 @@ def main(
                         sel = np.where(filt_mask & (twork["object"] == obj))[0]
                         target = target_dirname(obj)
                         subdir = dir_datacalib / (
-                            f"{target}_{obsparam['observatory_abbrv']}"
-                            f"_{date_obs}_{filter}"
+                            f"{target}_{obsparam['observatory_abbrv']}_{date_obs}_{filter}"
                         )
                         logger.info(
                             f"Building calibrated images {target} {filter} - "
@@ -371,8 +365,7 @@ def main(
         tprod = traw.copy()
         for col in ("filename", "file_trimmed", "file_calib"):
             tprod[col] = [
-                _relativize_paths([p], obs_root)[0] if str(p).strip() else ""
-                for p in tprod[col]
+                _relativize_paths([p], obs_root)[0] if str(p).strip() else "" for p in tprod[col]
             ]
         tprod.write(tprod_path, format="ascii.ecsv", overwrite=True)
         logger.info(f"Night table written to {tprod_path}")
@@ -415,16 +408,12 @@ def main(
                 ),
                 "n_skipped": int(len(qc_rows) - n_solved),
             }
-            logger.info(
-                f"Plate-solving done; per-frame QC in {dir_datacalib / 'platesolve.ecsv'}"
-            )
+            logger.info(f"Plate-solving done; per-frame QC in {dir_datacalib / 'platesolve.ecsv'}")
 
     # --- report: calibrated-data log + night video --------------------------
     with manifest.stage("report") as rec:
         try:
-            tcalib, logfile_sci, _, _ = fits_log(
-                dir_datacalib, telescopes_path=telescopes_path
-            )
+            tcalib, logfile_sci, _, _ = fits_log(dir_datacalib, telescopes_path=telescopes_path)
         # only the benign "nothing to log" case is skipped; a real
         # inconsistency in the calibrated tree (mixed telescopes/dates, also a
         # ValueError) propagates and marks the stage failed
@@ -447,9 +436,7 @@ def main(
                 logger.warning("No calibrated science frame: skipping video")
             else:
                 logger.info("Making video of calibrated images")
-                video_out = make_video(
-                    tlights, obsparam, date_obs, dir_datacalib, fps=fps
-                )
+                video_out = make_video(tlights, obsparam, date_obs, dir_datacalib, fps=fps)
                 logger.info(f"Video saved at {video_out}")
                 video_made = True
         rec["metrics"] = {"video": video_made}
@@ -481,8 +468,7 @@ def run_nights(dir_dataraw_list, **kwargs):
             failed.append(dir_dataraw.name)
     if failed:
         logging.getLogger("phot_calib").warning(
-            f"{len(failed)}/{len(dir_dataraw_list)} night(s) failed: "
-            f"{', '.join(failed)}"
+            f"{len(failed)}/{len(dir_dataraw_list)} night(s) failed: {', '.join(failed)}"
         )
     return failed
 
@@ -509,13 +495,9 @@ def read_listraw(listraw):
 #
 def cli(argv=None):
     # command line arguments
-    parser = argparse.ArgumentParser(
-        description="Calibration of astronomical images pipeline"
-    )
+    parser = argparse.ArgumentParser(description="Calibration of astronomical images pipeline")
 
-    parser.add_argument(
-        "listraw", help="File containing list of dates with raw data", type=str
-    )
+    parser.add_argument("listraw", help="File containing list of dates with raw data", type=str)
     parser.add_argument(
         "-d",
         "--display",
@@ -539,8 +521,7 @@ def cli(argv=None):
     )
     parser.add_argument(
         "--ncatalog",
-        help="Number of brightest catalog stars used for the twirl blind solve "
-        "(default: 30)",
+        help="Number of brightest catalog stars used for the twirl blind solve (default: 30)",
         type=int,
         default=30,
     )

@@ -166,14 +166,10 @@ def build_astrometry_solver(field_arcmin, cache_dir=None):
         f"Loading astrometry.net index files (scales {sorted(scales)}) "
         f"from {cache_dir} (downloads on first use) ..."
     )
-    return astrometry.Solver(
-        series.index_files(cache_directory=str(cache_dir), scales=scales)
-    )
+    return astrometry.Solver(series.index_files(cache_directory=str(cache_dir), scales=scales))
 
 
-def astrometry_solve(
-    solver, coords, ra_deg, dec_deg, pixel_scale_arcsec, radius_deg, file
-):
+def astrometry_solve(solver, coords, ra_deg, dec_deg, pixel_scale_arcsec, radius_deg, file):
     """Blind WCS via astrometry.net; returns an astropy WCS or None.
 
     The known pixel scale (±20%) and header pointing constrain the search, so

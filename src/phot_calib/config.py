@@ -85,16 +85,14 @@ def _check_type(section, key, value, expected, source):
             return value
     elif expected is float:
         # TOML integers are fine where a float is expected (nmin = 14)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, int | float) and not isinstance(value, bool):
             return float(value)
     elif expected is int:
         if isinstance(value, int) and not isinstance(value, bool):
             return value
     elif isinstance(value, expected):
         return value
-    raise ValueError(
-        f"{source}: [{section}] {key} expects {expected.__name__}, got {value!r}"
-    )
+    raise ValueError(f"{source}: [{section}] {key} expects {expected.__name__}, got {value!r}")
 
 
 def _coerce_str(section, key, raw, expected, source):
@@ -169,9 +167,7 @@ class Config:
             raise ValueError(f"--set expects section.key=value, got {expr!r}")
         section, key = parts
         if section not in _SECTIONS:
-            raise ValueError(
-                f"--set: unknown section {section!r} (known: {', '.join(_SECTIONS)})"
-            )
+            raise ValueError(f"--set: unknown section {section!r} (known: {', '.join(_SECTIONS)})")
         target = getattr(self, section)
         expected = _field_type(target, section, key, source="--set")
         setattr(target, key, _coerce_str(section, key, raw, expected, source="--set"))

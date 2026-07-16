@@ -21,12 +21,8 @@ def _isolate_user_config(monkeypatch, tmp_path):
     not served stale."""
     monkeypatch.delenv(registry.ENV_VAR, raising=False)
     monkeypatch.delenv(registry.MOPHOT_ENV_VAR, raising=False)
-    monkeypatch.setattr(
-        registry, "DEFAULT_USER_CONFIG", tmp_path / "no_such_observatories.toml"
-    )
-    monkeypatch.setattr(
-        registry, "MOPHOT_USER_CONFIG", tmp_path / "no_such_mophot.toml"
-    )
+    monkeypatch.setattr(registry, "DEFAULT_USER_CONFIG", tmp_path / "no_such_observatories.toml")
+    monkeypatch.setattr(registry, "MOPHOT_USER_CONFIG", tmp_path / "no_such_mophot.toml")
     registry.clear_cache()
     yield
     registry.clear_cache()
@@ -60,9 +56,7 @@ def test_resolve_trappist_north_light_and_calib():
 
 def test_resolve_obsparam_translates_instrument():
     # Robinson acquired with MaxIm DL reports "ASI Camera (2)"
-    assert (
-        resolve_obsparam(_header("RCOS", "ASI Camera (2)"))["observatory_abbrv"] == "RO"
-    )
+    assert resolve_obsparam(_header("RCOS", "ASI Camera (2)"))["observatory_abbrv"] == "RO"
 
 
 def test_resolve_obsparam_unknown_telescope_raises():
@@ -164,9 +158,7 @@ def test_explicit_path_takes_precedence_over_env(tmp_path, monkeypatch):
 
 def test_missing_explicit_path_raises():
     with pytest.raises(FileNotFoundError):
-        resolve_obsparam(
-            _header("RCOS", "ZWO ASI2600MM Pro"), telescopes_path="nope.toml"
-        )
+        resolve_obsparam(_header("RCOS", "ZWO ASI2600MM Pro"), telescopes_path="nope.toml")
 
 
 def test_missing_env_var_path_raises(monkeypatch, tmp_path):
@@ -214,8 +206,6 @@ def test_example_config_validates():
     example = Path(__file__).parents[1] / "setup" / "observatories.example.toml"
     # the example overrides W39 and adds XYZ; both must load and resolve
     assert (
-        resolve_obsparam(_header("MyTel", "MyCamera"), telescopes_path=example)[
-            "observatory_abbrv"
-        ]
+        resolve_obsparam(_header("MyTel", "MyCamera"), telescopes_path=example)["observatory_abbrv"]
         == "MO"
     )

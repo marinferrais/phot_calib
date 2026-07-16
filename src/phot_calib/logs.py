@@ -44,9 +44,7 @@ class _FileFormatter(logging.Formatter):
     """``time level step message`` — step is the child-logger suffix."""
 
     def __init__(self):
-        super().__init__(
-            "%(asctime)s %(levelname)-7s %(step)-13s %(message)s", datefmt=_DATE_FMT
-        )
+        super().__init__("%(asctime)s %(levelname)-7s %(step)-13s %(message)s", datefmt=_DATE_FMT)
 
     def format(self, record):
         record.step = record.name.rsplit(".", 1)[-1]
@@ -100,8 +98,7 @@ def setup(log_dir: Path | None = None, verbosity: int = 1) -> logging.Logger:
             logger.info("Logging started -> %s", logfile)
         except OSError as exc:
             print(
-                f"phot_calib: could not open log file ({exc}); "
-                "file logging disabled for this run.",
+                f"phot_calib: could not open log file ({exc}); file logging disabled for this run.",
                 file=sys.stderr,
             )
 

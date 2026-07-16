@@ -72,9 +72,7 @@ def make_video(t, obsparam, date_obs, dir_datacalib, fps=5):
     for every image.
     """
     outname = f"{obsparam['observatory_abbrv']}_{date_obs}.mp4"
-    writer = imageio.get_writer(
-        dir_datacalib / outname, mode="I", fps=fps, format="FFMPEG"
-    )
+    writer = imageio.get_writer(dir_datacalib / outname, mode="I", fps=fps, format="FFMPEG")
 
     figsize = (10, 12 * t["naxis2"][0] / t["naxis1"][0])  # maintain aspect ratio
     fig, ax = plt.subplots(figsize=figsize)
