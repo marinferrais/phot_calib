@@ -4,7 +4,9 @@ build-backend = "hatchling.build"
 
 [project]
 name = "phot-calib"
-version = "0.2.0"
+# version lives once, in src/phot_calib/__init__.py (__version__); hatchling
+# reads it at build time ([tool.hatch.version] below)
+dynamic = ["version"]
 description = "Calibration of astronomical images pipeline"
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,6 +32,9 @@ pc_run = "phot_calib.pc_run:cli"
 pc_log = "phot_calib.fits_log:cli"
 pc_trim = "phot_calib.fits_trim:cli"
 pc_platesolve = "phot_calib.fits_platesolve:cli"
+
+[tool.hatch.version]
+path = "src/phot_calib/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/phot_calib"]
