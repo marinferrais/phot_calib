@@ -31,15 +31,18 @@ pip install uv
 
 ### Steps
 
-1. Clone the repository:
+Requires Python ≥ 3.11.
+
 ```bash
-git clone https://github.com/marinferrais/phot_calib
-cd phot_calib
+pip install git+https://github.com/marinferrais/phot_calib.git
 ```
 
-2. Install dependencies:
+or, from a clone (editable, for development — installs the dev tools too):
+
 ```bash
-uv sync
+git clone https://github.com/marinferrais/phot_calib.git
+cd mophot
+uv sync                          # or: pip install -e . --group dev  (pip >= 25.1)
 ```
 
 ## Usage
