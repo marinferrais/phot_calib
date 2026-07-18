@@ -1,4 +1,4 @@
-"""Machine-readable night record: ``datacalib/<night>/manifest.json`` (DESIGN.md §8).
+"""Machine-readable night record: ``datacalib/<night>/manifest.json``.
 
 The manifest is the machine-readable twin of the human run log: per-stage
 status, duration, key metrics and the warnings emitted while the stage ran.

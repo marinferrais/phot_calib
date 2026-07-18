@@ -1,5 +1,4 @@
-"""Stage 5 — plate-solve the calibrated frames and write the QC table
-(DESIGN.md §4.5). The solve ladder lives in :mod:`phot_calib.fits_platesolve`
+"""Stage 5 — plate-solve the calibrated frames and write the QC table. The solve ladder lives in :mod:`phot_calib.fits_platesolve`
 (orchestration) and :mod:`phot_calib.solve` (the pure library); this step
 loops the calibrated groups, collects the per-frame QC rows and writes
 ``platesolve.ecsv``.

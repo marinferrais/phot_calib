@@ -1,4 +1,4 @@
-"""Pipeline stages (DESIGN.md §4).
+"""Pipeline stages.
 
 Each stage is ``run_<stage>(ctx, rec)`` in its own module; ``pc_run.main``
 chains them and the ``pc <stage>`` subcommands run them alone. The scan/trim/

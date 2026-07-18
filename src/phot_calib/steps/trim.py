@@ -1,4 +1,4 @@
-"""Stage 2 — trim: overscan-trimmed working copies (DESIGN.md §4.2).
+"""Stage 2 — trim: overscan-trimmed working copies.
 
 The raw data is never modified: trimmed copies go to ``datatrim/<night>``.
 ``ctx.traw`` keeps the raw filenames and gains a ``file_trimmed`` column

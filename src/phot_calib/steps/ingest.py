@@ -1,5 +1,4 @@
-"""Stage 1 — ingest: scan headers, build the night table, update the year log
-(DESIGN.md §4.1). The scan/table logic lives in :mod:`phot_calib.fits_log`;
+"""Stage 1 — ingest: scan headers, build the night table, update the year log. The scan/table logic lives in :mod:`phot_calib.fits_log`;
 this step calls it, logs the night summary and records the file counts.
 """
 

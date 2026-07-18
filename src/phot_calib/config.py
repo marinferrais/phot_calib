@@ -1,4 +1,4 @@
-"""Run configuration: sectioned TOML + ``--set`` overrides (DESIGN.md §7).
+"""Run configuration: sectioned TOML + ``--set`` overrides.
 
 One optional TOML per run, sections mirroring the pipeline stages, every knob
 defaulted — the defaults reproduce the historical CLI flags exactly, so a run

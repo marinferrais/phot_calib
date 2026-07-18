@@ -1,4 +1,4 @@
-"""Science-frame calibration for one target/filter/binning group (DESIGN.md §4.4).
+"""Science-frame calibration for one target/filter/binning group.
 
 Selects the master set from the cumulative master log and applies it via eloy;
 the strict policy skips the whole group (with a recorded reason) when any
@@ -176,7 +176,7 @@ def reload_calibrated(tprod_path):
 
 def run_calibrate(ctx, rec):
     """Stage 4 — calibrate the science frames per target/filter/binning group
-    and persist the per-frame night table (DESIGN.md §4.4)."""
+    and persist the per-frame night table."""
     from phot_calib import logs
     from phot_calib.naming import target_dirname
     from phot_calib.steps.masters import _relativize_paths

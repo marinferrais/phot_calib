@@ -1,4 +1,4 @@
-"""The night context every stage runs against (DESIGN.md §4).
+"""The night context every stage runs against.
 
 Each stage is a function ``run_<stage>(ctx, rec)`` in ``steps/``: ``ctx``
 carries the night paths, the resolved options and the in-memory products of

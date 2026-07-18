@@ -1,4 +1,4 @@
-"""Pure plate-solving library (DESIGN.md §10).
+"""Pure plate-solving library.
 
 Import-safe, side-effect-free building blocks consumed by the
 ``fits_platesolve`` orchestrator: source detection with quality cuts

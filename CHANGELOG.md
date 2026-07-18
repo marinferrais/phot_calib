@@ -1,12 +1,11 @@
 # Changelog
 
-Notable changes, newest first. Convention: landed work is recorded here;
-`DESIGN.md` describes the pipeline as it is (its historical "(Landed …)"
-notes predate this file). Releases get a version heading when one is cut.
+Notable changes, newest first; the [docs/](docs/) pages describe the
+pipeline as it is. Releases get a version heading when one is cut.
 
 ## 2026-07-16 — suite review batches A–E
 
-- **Step split completed (DESIGN §14 steps 8–9).** Every stage is a
+- **Step split completed.** Every stage is a
   `run_<stage>(ctx, rec)` function over `steps/base.py`'s
   `Context`/`Options`; `pc_run.main` is a ~150-line chain. New per-stage
   subcommands `pc ingest|trim|masters|calibrate|platesolve|report <night>`
@@ -38,8 +37,7 @@ notes predate this file). Releases get a version heading when one is cut.
   widths; the dark build→reuse fallback without a bias is warned about;
   stale uv-script shebangs removed.
 - mophot now reads the plate-solve provenance stamped in the calibrated
-  headers (PLTSOLVD/WCSRMS/WCSNMTCH) — the DESIGN §13 hand-off, landed
-  on the mophot side.
+  headers (PLTSOLVD/WCSRMS/WCSNMTCH) — the suite hand-off, landed on the
+  mophot side.
 
-Earlier history: the Phase 0–3 restructure (2026-07-12/13) is recorded
-in DESIGN.md §14's landed notes and the git log.
+Earlier history: the 2026-07-12/13 restructure is recorded in the git log.

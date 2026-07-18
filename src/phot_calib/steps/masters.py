@@ -1,4 +1,4 @@
-"""Master calibration frames: build, log, and reuse policy (DESIGN.md §4.3).
+"""Master calibration frames: build, log, and reuse policy.
 
 Masters are built per binning (and readout mode / filter) when enough frames
 exist; otherwise the nearest-in-time master from the cumulative master log is

@@ -1,4 +1,4 @@
-"""Command-line interface: ``pc <command>`` (DESIGN.md §9).
+"""Command-line interface: ``pc <command>``.
 
 Argparse and dispatch only — orchestration lives in ``pc_run``, science in the
 library modules. Homogeneous with mophot's CLI grammar:

@@ -21,3 +21,6 @@ graphify-out/
 .graphifyignore
 .mcp.json.bak
 .claude/settings.json.bak
+
+# development notes stay out of the repo
+DESIGN.md

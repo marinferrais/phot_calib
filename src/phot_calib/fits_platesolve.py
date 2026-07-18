@@ -144,7 +144,7 @@ def fits_platesolve(
     list of dict
         One QC record per attempted frame — ``file, solved, method, solver,
         rms_arcsec, n_matches, n_detected, reason`` — for the night's
-        ``platesolve.ecsv`` table (DESIGN.md §4.5).
+        ``platesolve.ecsv`` table.
     """
     if len(filenames) == 0:
         print("No files to plate-solve")

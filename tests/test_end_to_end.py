@@ -2,8 +2,7 @@
 
 Frames carry a known injected signal (bias level, dark rate, uniform flat,
 sky counts), so the test asserts the actual calibrated values — this is the
-regression harness that makes restructuring provably behaviour-preserving
-(DESIGN.md §12.1). Everything runs offline: a synthetic observatory comes from
+regression harness that makes restructuring provably behaviour-preserving. Everything runs offline: a synthetic observatory comes from
 a user registry override, rocks is disabled, plate-solving and video are off.
 """
 

@@ -1,4 +1,4 @@
-"""Stage 6 — report: calibrated-data log + the night MP4 (DESIGN.md §4.6)."""
+"""Stage 6 — report: calibrated-data log + the night MP4."""
 
 import logging
 

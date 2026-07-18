@@ -1,4 +1,4 @@
-"""Visualisation: the night video of calibrated frames (DESIGN.md §4.6).
+"""Visualisation: the night video of calibrated frames.
 
 Reads only files and the night table — no pipeline state — so it can be
 re-rendered independently of the calibration stages.

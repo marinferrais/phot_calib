@@ -68,5 +68,5 @@ def teardown(handlers: list[logging.Handler] | None = None) -> None:
 
 def capture_warnings():
     """Collect WARNING+ messages emitted inside the block, so a stage's
-    warnings can be replayed in an end-of-run summary (DESIGN.md §8)."""
+    warnings can be replayed in an end-of-run summary."""
     return _capture_warnings(logger)

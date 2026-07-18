@@ -1,7 +1,7 @@
 """phot_calib — astronomical image calibration pipeline.
 
 Turns raw FITS frames into bias/dark/flat-calibrated, optionally plate-solved
-images (see DESIGN.md) that ``mophot`` can ingest directly. The raw data is
+images that ``mophot`` can ingest directly. The raw data is
 never modified; every stage reads and writes files, and every run is logged.
 
 The public API is imported lazily so ``import phot_calib`` stays cheap.
