@@ -213,7 +213,7 @@ def test_batch_exit_code_reports_failed_night(synthetic_obs):
 
 
 def test_stage_subcommands_run_one_stage_at_a_time(synthetic_obs):
-    """The per-stage subcommands (§9): each runs its stage alone (ingest/trim
+    """The per-stage subcommands: each runs its stage alone (ingest/trim
     re-run first where needed), reusing the earlier products from disk, and
     updates only its own manifest record."""
     root, obs_toml = synthetic_obs
