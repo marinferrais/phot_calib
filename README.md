@@ -23,26 +23,39 @@ lives in [docs/](docs/):
 
 ## Installation
 
-### Prerequisites
--  Python package and project manager: [uv](https://docs.astral.sh/uv/getting-started/installation/)
-```bash
-pip install uv
-```
-
-### Steps
-
 Requires Python ≥ 3.11.
 
 ```bash
 pip install git+https://github.com/marinferrais/phot_calib.git
 ```
 
-or, from a clone (editable, for development — installs the dev tools too):
+This pulls the shared suite core (`photsuite-core`) from GitHub automatically
+and puts the `pc` command (plus the `pc_*` per-file tools) on your PATH. To
+install it as an isolated tool available everywhere, use
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install git+https://github.com/marinferrais/phot_calib.git
+```
+
+The optional astrometry.net plate-solving backend (Linux/macOS only) is an
+extra — see [Plate-solving backends](#plate-solving-backends):
+
+```bash
+pip install "phot-calib[astrometry] @ git+https://github.com/marinferrais/phot_calib.git"
+```
+
+### Development
+
+Clone the repo and sync. `uv sync` resolves `photsuite-core` from
+`../photsuite_core` as an editable checkout, so clone it alongside; or use
+`pip install -e .` to pull the shared core from GitHub instead.
 
 ```bash
 git clone https://github.com/marinferrais/phot_calib.git
-cd mophot
-uv sync                          # or: pip install -e . --group dev  (pip >= 25.1)
+cd phot_calib
+uv sync
+uv run pytest
 ```
 
 ## Usage
