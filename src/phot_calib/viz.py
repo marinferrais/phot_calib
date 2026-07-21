@@ -26,7 +26,7 @@ def _compass(ax, wcs, w, h):
     white) and the celestial North/East (gold), the latter from the WCS
     (N = position angle 0, E = 90, i.e. East of North). All four share an
     origin and are drawn in data (= pixel) coordinates."""
-    ox, oy = 0.92 * w, 0.08 * h
+    ox, oy = 0.91 * w, 0.09 * h
     L = 0.05 * min(w, h)
     arrows = [((1.0, 0.0), "x", "white", 1.0), ((0.0, 1.0), "y", "white", 1.0)]
     try:
