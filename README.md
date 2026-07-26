@@ -12,14 +12,12 @@ Rely on [eloy](https://github.com/lgrcia/eloy) for the calibration part.
 This README covers installation and everyday usage. The full documentation
 lives in [docs/](docs/):
 
-- [docs/pipeline.md](docs/pipeline.md) — the six stages, running and
-  resuming, the full configuration reference;
+- [docs/guide.md](docs/guide.md) — the six stages, running and resuming, the
+  full configuration reference, and troubleshooting;
 - [docs/outputs.md](docs/outputs.md) — every file the pipeline writes
   (tables, manifest, header keywords) and how to interpret it;
 - [docs/methods.md](docs/methods.md) — how masters, calibration and
-  plate-solving actually work;
-- [docs/troubleshooting.md](docs/troubleshooting.md) — common problems and
-  fixes.
+  plate-solving actually work.
 
 ## Installation
 
