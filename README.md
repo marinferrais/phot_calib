@@ -30,10 +30,11 @@ pip install git+https://github.com/marinferrais/phot_calib.git
 This pulls the shared suite core (`photsuite-core`) from GitHub automatically
 and puts the `pc` command (plus the `pc_*` per-file tools) on your PATH. To
 install it as an isolated tool available everywhere, use
-[uv](https://docs.astral.sh/uv/):
+[uv](https://docs.astral.sh/uv/). `--no-sources` tells uv to ignore the repo's
+dev-only `[tool.uv.sources]` override and pull `photsuite-core` from GitHub:
 
 ```bash
-uv tool install git+https://github.com/marinferrais/phot_calib.git
+uv tool install --no-sources git+https://github.com/marinferrais/phot_calib.git
 ```
 
 The optional astrometry.net plate-solving backend (Linux/macOS only) is an
@@ -114,9 +115,10 @@ uv run --project <path_to>/phot_calib pc run listraw.txt
 ```
 
 To make the commands available everywhere without `uv run --project`, install
-the package as a uv tool:
+the package as a uv tool (`--no-sources` so it resolves `photsuite-core` from
+GitHub rather than the local dev checkout):
 ```bash
-uv tool install <path_to>/phot_calib
+uv tool install --no-sources <path_to>/phot_calib
 pc run listraw.txt
 ```
 
