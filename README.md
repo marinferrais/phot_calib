@@ -21,28 +21,53 @@ lives in [docs/](docs/):
 
 ## Installation
 
-Requires Python ≥ 3.11.
+Requires Python ≥ 3.11. The recommended way is [uv](https://docs.astral.sh/uv/):
+it installs phot_calib with its optional extra as an isolated tool, in an
+environment of its own, so it cannot change the packages of an existing Python
+install (Anaconda, a project venv), and puts the `pc` command (plus the `pc_*`
+per-file tools) on your PATH.
 
 ```bash
-pip install git+https://github.com/marinferrais/phot_calib.git
+# once, if uv is missing (Windows: https://docs.astral.sh/uv/getting-started/installation/);
+# then open a new shell
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+uv tool install --no-sources "phot-calib[astrometry] @ git+https://github.com/marinferrais/phot_calib.git"
+pc --version
 ```
 
-This pulls the shared suite core (`photsuite-core`) from GitHub automatically
-and puts the `pc` command (plus the `pc_*` per-file tools) on your PATH. To
-install it as an isolated tool available everywhere, use
-[uv](https://docs.astral.sh/uv/). `--no-sources` tells uv to ignore the repo's
-dev-only `[tool.uv.sources]` override and pull `photsuite-core` from GitHub:
+`--no-sources` tells uv to ignore the repo's dev-only `[tool.uv.sources]`
+override and pull the shared suite core (`photsuite-core`) from GitHub. The
+`astrometry` extra is the astrometry.net plate-solving backend (see
+[Plate-solving backends](#plate-solving-backends)); it only builds on Linux and
+macOS, so on Windows install `"phot-calib @ git+https://github.com/marinferrais/phot_calib.git"`
+without it.
+
+### Updating
 
 ```bash
-uv tool install --no-sources git+https://github.com/marinferrais/phot_calib.git
+uv tool upgrade phot-calib   # or: uv tool upgrade --all
 ```
 
-The optional astrometry.net plate-solving backend (Linux/macOS only) is an
-extra — see [Plate-solving backends](#plate-solving-backends):
+uv remembers the URL, the extra and `--no-sources`: it fetches the latest
+`main` and updates the dependencies with it (photsuite-core included), or
+prints "Nothing to upgrade". To stay on a release, install from its tag
+(`...phot_calib.git@v0.2.0`): `uv tool upgrade` then keeps that tag, and running
+`uv tool install` again with another tag switches to it. `uv tool list` shows
+what is installed.
+
+### With pip
+
+To use phot_calib inside an existing environment instead:
 
 ```bash
 pip install "phot-calib[astrometry] @ git+https://github.com/marinferrais/phot_calib.git"
 ```
+
+pip upgrades what phot_calib needs in that environment (numpy 2, astropy 7.2,
+…), which can affect the other packages there, Anaconda's in particular. Install
+phot_calib one way only: a pip copy in Anaconda's `bin`, usually first in PATH,
+hides the uv tool (`which -a pc` lists both).
 
 ### Development
 
@@ -108,18 +133,15 @@ myobservatory/
 #2026-03-09
 ```
 
-3. Run the pipeline with the `pc` command installed by the package
-(change <path_to> to where phot_calib is cloned):
+3. Run the pipeline with the `pc` command installed by the package:
 ```bash
-uv run --project <path_to>/phot_calib pc run listraw.txt
+pc run listraw.txt
 ```
 
-To make the commands available everywhere without `uv run --project`, install
-the package as a uv tool (`--no-sources` so it resolves `photsuite-core` from
-GitHub rather than the local dev checkout):
+From a development clone (see [Development](#development)), run it through uv
+instead (change <path_to> to where phot_calib is cloned):
 ```bash
-uv tool install --no-sources <path_to>/phot_calib
-pc run listraw.txt
+uv run --project <path_to>/phot_calib pc run listraw.txt
 ```
 
 If one night fails, the error is logged and the remaining nights are still
