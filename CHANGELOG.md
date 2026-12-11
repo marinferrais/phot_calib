@@ -3,6 +3,15 @@
 Notable changes, newest first; the [docs/](docs/) pages describe the
 pipeline as it is. Releases get a version heading when one is cut.
 
+## 2026-12-11 — photsuite-core 0.2.0
+
+- **photsuite-core 0.2.0.** The git dependency is pinned to `v0.2.0` (site
+  coordinates in the observatory registry), the tag mophot and
+  phot_lightcurves use: pip refuses two different tags of the same git
+  dependency in one environment ("conflicting URLs for package
+  `photsuite-core`"), so phot_calib could not be pip-installed next to them.
+  Installed as separate uv tools they were never affected.
+
 ## 2026-07-16 — suite review batches A–E
 
 - **Step split completed.** Every stage is a
