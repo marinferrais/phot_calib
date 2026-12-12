@@ -59,9 +59,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # uv sync needs the sibling here too (see the test job)
+      - name: Check out photsuite_core (sibling dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/photsuite_core
+          path: _sibling_photsuite_core
+
+      - name: Position the sibling where tool.uv.sources expects it
+        run: mv _sibling_photsuite_core ../photsuite_core
+
       - name: Install uv
         uses: astral-sh/setup-uv@v6
       - name: Install with the astrometry extra
         run: uv sync --extra astrometry
       - name: Import the astrometry backend
-        run: uv run python -c "import astrometry; from phot_calib.solve.backends import build_astrometry_solver; print('astrometry', astrometry.__version__)"
+        run: uv run python -c "import astrometry; from importlib.metadata import version; from phot_calib.solve.backends import build_astrometry_solver; print('astrometry', version('astrometry'))"
