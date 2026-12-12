@@ -8,6 +8,7 @@ only and cannot build on Windows).
 
 import sys
 import types
+import warnings
 
 import numpy as np
 import pytest
@@ -49,6 +50,34 @@ def test_detect_sources_rejects_saturated_and_elongated():
     # coords are (x, y) = (col, row); ranked by peak flux: A(500) > C(300) > B(200)
     assert coords[0] == pytest.approx([a[1], a[0]], abs=0.5)
     assert coords[1] == pytest.approx([c[1], c[0]], abs=0.5)
+
+
+def test_detection_silences_only_the_eloy_deprecation(monkeypatch):
+    """eloy's binary_opening notice (scikit-image >= 0.26) is silenced, any
+    other warning from the detection still shows."""
+    from phot_calib.solve.detect import detection
+
+    real = detection.stars_detection
+
+    def noisy(*args, **kwargs):
+        warnings.warn(
+            "`binary_opening` is deprecated since version 0.26 and will "
+            "be removed in version 0.28.",
+            FutureWarning,
+            stacklevel=1,
+        )
+        warnings.warn("something else", FutureWarning, stacklevel=1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(detection, "stars_detection", noisy)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        img = np.zeros((200, 200), dtype=np.float32)
+        for k in range(8):  # enough sources: one detection pass
+            _block(img, 20 + 20 * k, 20 + 20 * k, 5, 5, 200.0 + 10 * k)
+        coords = detect_sources(img, {}, nstars=8, threshold=20)
+    assert len(coords) == 8
+    assert [str(w.message) for w in caught] == ["something else"]
 
 
 def test_detect_sources_caps_at_nstars():

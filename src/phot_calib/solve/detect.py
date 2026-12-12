@@ -1,8 +1,24 @@
 """Source detection for plate-solving: clean point sources only."""
 
+import warnings
+
 import numpy as np
 from eloy import detection
 from tqdm.auto import tqdm
+
+
+def _stars_detection(data, threshold, opening):
+    """eloy's detection without its scikit-image deprecation notice.
+
+    eloy (0.0.11b0) calls ``binary_opening``, deprecated since scikit-image
+    0.26 and removed in 0.28 (capped in pyproject.toml). Only that message is
+    silenced. Calling ``opening`` ourselves is not equivalent: the two differ
+    for even kernels."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message=".*binary_opening.* is deprecated", category=FutureWarning
+        )
+        return detection.stars_detection(data, threshold=threshold, opening=opening)
 
 
 def detect_sources(data, obsparam, nstars, threshold, verbose=False):
@@ -18,7 +34,7 @@ def detect_sources(data, obsparam, nstars, threshold, verbose=False):
     thr = float(threshold)
     good = []
     for _ in range(5):
-        regions = detection.stars_detection(data, threshold=thr, opening=2)
+        regions = _stars_detection(data, threshold=thr, opening=2)
         good = []
         for r in regions:
             # skip saturated stars (flat-topped -> unreliable centroid)
