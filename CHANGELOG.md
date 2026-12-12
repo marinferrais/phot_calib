@@ -3,6 +3,18 @@
 Notable changes, newest first; the [docs/](docs/) pages describe the
 pipeline as it is. Releases get a version heading when one is cut.
 
+## Unreleased — scikit-image deprecation notice
+
+- **No more `binary_opening is deprecated` in the middle of the plate-solving
+  progress bar.** The notice comes from eloy's star detection with
+  scikit-image 0.26; results were never affected. Only that message is
+  silenced, around that one call.
+- **scikit-image is capped below 0.28**, the release that removes the
+  function: eloy 0.0.11b0 (the latest) imports it, so phot_calib would stop
+  starting. Lift the cap once eloy has moved off it. `opening`, the suggested
+  replacement, is not a drop-in here: with the even 2x2 kernel used for
+  plate-solving it gives a different mask.
+
 ## 2026-12-11 — photsuite-core 0.2.0
 
 - **photsuite-core 0.2.0.** The git dependency is pinned to `v0.2.0` (site
