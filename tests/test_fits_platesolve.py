@@ -60,8 +60,12 @@ def test_detection_silences_only_the_eloy_deprecation(monkeypatch):
     real = detection.stars_detection
 
     def noisy(*args, **kwargs):
-        warnings.warn("`binary_opening` is deprecated since version 0.26 and will "
-                      "be removed in version 0.28.", FutureWarning, stacklevel=1)
+        warnings.warn(
+            "`binary_opening` is deprecated since version 0.26 and will "
+            "be removed in version 0.28.",
+            FutureWarning,
+            stacklevel=1,
+        )
         warnings.warn("something else", FutureWarning, stacklevel=1)
         return real(*args, **kwargs)
 
@@ -69,7 +73,7 @@ def test_detection_silences_only_the_eloy_deprecation(monkeypatch):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         img = np.zeros((200, 200), dtype=np.float32)
-        for k in range(8):                  # enough sources: one detection pass
+        for k in range(8):  # enough sources: one detection pass
             _block(img, 20 + 20 * k, 20 + 20 * k, 5, 5, 200.0 + 10 * k)
         coords = detect_sources(img, {}, nstars=8, threshold=20)
     assert len(coords) == 8

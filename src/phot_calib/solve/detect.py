@@ -15,8 +15,9 @@ def _stars_detection(data, threshold, opening):
     silenced. Calling ``opening`` ourselves is not equivalent: the two differ
     for even kernels."""
     with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message=".*binary_opening.* is deprecated",
-                                category=FutureWarning)
+        warnings.filterwarnings(
+            "ignore", message=".*binary_opening.* is deprecated", category=FutureWarning
+        )
         return detection.stars_detection(data, threshold=threshold, opening=opening)
 
 
